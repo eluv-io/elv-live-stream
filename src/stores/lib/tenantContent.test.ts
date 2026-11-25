@@ -1,5 +1,5 @@
 import {describe, it, expect} from "vitest";
-import {NextTenantPageStart, QueryFieldValue, StreamInfoFromTenantVersion, TenantContentFilter} from "@/stores/lib/tenantContent";
+import {NameTerm, NextTenantPageStart, QueryFieldValue, StreamInfoFromTenantVersion, TenantContentFilter, UserTagTerm} from "@/stores/lib/tenantContent";
 
 describe("QueryFieldValue", () => {
   it("returns the first entry of an array field", () => {
@@ -17,22 +17,28 @@ describe("TenantContentFilter", () => {
     expect(TenantContentFilter("iq__site")).toEqual(["group:eq:iq__site"]);
   });
 
-  it("adds a contains match per name term", () => {
-    expect(TenantContentFilter("iq__site", undefined, ["foo", "bar"])).toEqual([
-      "group:eq:iq__site", "name:co:foo", "name:co:bar"
+  it("AND's the given terms after the group", () => {
+    expect(TenantContentFilter("iq__site", undefined, [NameTerm("foo"), UserTagTerm("vip")])).toEqual([
+      "group:eq:iq__site", "name:co:foo", "tag:eq:elv:media:live_stream:tag:vip"
     ]);
   });
 
-  it("uses a single exact-match tag for a one-day range", () => {
+  it("uses an exact date query-field match for a one-day range", () => {
     const day = new Date(2026, 0, 5);
     expect(TenantContentFilter("iq__site", [day, day])).toEqual([
-      "group:eq:iq__site", "tag:eq:elv:date:2026-01-05"
+      "group:eq:iq__site", "qf.date:eq:2026-01-05"
     ]);
   });
 
-  it("uses ge/le tags for a multi-day range", () => {
+  it("uses ge/le date query-field terms for a multi-day range", () => {
     expect(TenantContentFilter("iq__site", [new Date(2026, 0, 1), new Date(2026, 0, 7)])).toEqual([
-      "group:eq:iq__site", "tag:co:elv:date", "tag:ge:elv:date:2026-01-01", "tag:le:elv:date:2026-01-07"
+      "group:eq:iq__site", "qf.date:ge:2026-01-01", "qf.date:le:2026-01-07"
+    ]);
+  });
+
+  it("supports an open-ended range", () => {
+    expect(TenantContentFilter("iq__site", [new Date(2026, 0, 1), null])).toEqual([
+      "group:eq:iq__site", "qf.date:ge:2026-01-01"
     ]);
   });
 });
@@ -73,10 +79,11 @@ describe("StreamInfoFromTenantVersion", () => {
     })).toEqual({versionHash: "hq__1", name: "Stream 1", title: "Stream 1", date: "2026-01-05", titleId: "T1"});
   });
 
-  it("prefers meta values over query fields", () => {
+  it("prefers the meta title but query fields for date/title/asset, and merges fabric tags", () => {
     const info = StreamInfoFromTenantVersion({
       ...version,
-      query_fields: {name: "Query name", date: "2026-01-01"},
+      query_fields: {name: "Query name", date: "2026-01-01", asset_id: "A1"},
+      tags: ["elv:media:live_stream", "elv:media:live_stream:tag:b", "elv:media:live_stream:tag:a"],
       meta: {
         public: {name: "Meta title", asset_metadata: {date: "2026-02-02", tags: ["a"]}},
         live_recording_config: {url: "srt://host:1234"}
@@ -85,8 +92,9 @@ describe("StreamInfoFromTenantVersion", () => {
 
     expect(info.title).toBe("Meta title");
     expect(info.name).toBe("Query name");
-    expect(info.date).toBe("2026-02-02");
-    expect(info.tags).toEqual(["a"]);
+    expect(info.date).toBe("2026-01-01");
+    expect(info.assetId).toBe("A1");
+    expect(info.tags).toEqual(["a", "b"]);
     expect(info.originUrl).toBe("srt://host:1234");
     expect((info as any).configured).toBe(false);
   });

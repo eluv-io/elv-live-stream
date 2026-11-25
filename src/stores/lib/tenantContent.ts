@@ -1,6 +1,7 @@
 // TenantContent query helpers: filter building, paging, and mapping query versions to StreamInfo.
 import {FormatDateFilter} from "@/utils/helpers";
-import {LIVE_STREAM_DATE_TAG_KEY, LIVE_STREAM_DATE_TAG_PREFIX, STATUS_MAP, type StreamStatus} from "@/utils/constants";
+import {LIVE_STREAM_QUERY_FIELDS, STATUS_MAP, type StreamStatus} from "@/utils/constants";
+import {FabricUserTag, MergedStreamTags} from "@/stores/lib/fabricTags";
 import {DeriveSourceAndPackaging, StreamMetadata} from "@/utils/stream/stream";
 import type {StreamInfo} from "@/stores/TenantStore";
 
@@ -16,6 +17,7 @@ export interface TenantContentVersion {
   qlib_id?: string;
   error: string;
   query_fields?: Record<string, unknown>;
+  tags?: string[];
   meta?: Record<string, any>;
 }
 
@@ -30,6 +32,9 @@ export interface TenantContentPaging {
 }
 
 export const TENANT_CONTENT_PAGE_SIZE = 100;
+
+// Index data returned with each version: query fields (the Fabric default) plus fabric tags.
+export const TENANT_CONTENT_INCLUDE = ["fields", "tags"];
 
 // Meta paths needed to build StreamInfo from a tenant query version without a per-object fetch.
 export const TENANT_CONTENT_SELECT = [
@@ -136,11 +141,12 @@ export const StreamInfoFromMeta = (meta: Record<string, any>): Partial<StreamInf
   return info;
 };
 
-/** StreamInfo from a tenant query version: `meta` fields first, query_fields as fallback. */
+/** StreamInfo from a tenant query version: query fields win for date/title/asset; tags merge metadata + fabric tags. */
 export const StreamInfoFromTenantVersion = (version: TenantContentVersion): Partial<StreamInfo> => {
   const name = QueryFieldValue(version.query_fields, "name");
-  const date = QueryFieldValue(version.query_fields, "date");
-  const titleId = QueryFieldValue(version.query_fields, "title_id");
+  const date = QueryFieldValue(version.query_fields, LIVE_STREAM_QUERY_FIELDS.date);
+  const titleId = QueryFieldValue(version.query_fields, LIVE_STREAM_QUERY_FIELDS.titleId);
+  const assetId = QueryFieldValue(version.query_fields, LIVE_STREAM_QUERY_FIELDS.assetId);
 
   const info: Partial<StreamInfo> = {
     versionHash: version.hash,
@@ -153,26 +159,33 @@ export const StreamInfoFromTenantVersion = (version: TenantContentVersion): Part
     if(info.title == null) { info.title = name; }
   }
 
-  if(date != null && info.date == null) { info.date = date; }
-
+  if(date != null) { info.date = date; }
   if(titleId != null) { info.titleId = titleId; }
+  if(assetId != null) { info.assetId = assetId; }
+
+  const tags = MergedStreamTags({metaTags: info.tags, fabricTags: version.tags});
+  if(tags.length) { info.tags = tags; } else { delete info.tags; }
 
   return info;
 };
 
-/** TenantContent filter for a site, with optional date range and `name` contains terms. */
-export const TenantContentFilter = (siteId: string, dateRange?: [Date | null, Date | null], nameFilter: string[] = []): string[] => {
-  const [startDate, endDate] = dateRange || [null, null];
-  const filter = [`group:eq:${siteId}`];
+/** TenantContent `name` contains-term. */
+export const NameTerm = (name: string): string => `name:co:${name}`;
 
-  nameFilter.forEach(name => filter.push(`name:co:${name}`));
+/** TenantContent term matching a stream's fabric user tag. */
+export const UserTagTerm = (tag: string): string => `tag:eq:${FabricUserTag(tag)}`;
+
+/** TenantContent filter for a site, with an optional date range (`date` query field) and extra AND'd terms. */
+export const TenantContentFilter = (siteId: string, dateRange?: [Date | null, Date | null], terms: string[] = []): string[] => {
+  const [startDate, endDate] = dateRange || [null, null];
+  const dateField = `qf.${LIVE_STREAM_QUERY_FIELDS.date}`;
+  const filter = [`group:eq:${siteId}`, ...terms];
 
   if(startDate && endDate && FormatDateFilter(startDate) === FormatDateFilter(endDate)) {
-    filter.push(`tag:eq:${LIVE_STREAM_DATE_TAG_PREFIX}${FormatDateFilter(startDate)}`);
-  } else if(startDate || endDate) {
-    filter.push(`tag:co:${LIVE_STREAM_DATE_TAG_KEY}`);
-    if(startDate) { filter.push(`tag:ge:${LIVE_STREAM_DATE_TAG_PREFIX}${FormatDateFilter(startDate)}`); }
-    if(endDate) { filter.push(`tag:le:${LIVE_STREAM_DATE_TAG_PREFIX}${FormatDateFilter(endDate)}`); }
+    filter.push(`${dateField}:eq:${FormatDateFilter(startDate)}`);
+  } else {
+    if(startDate) { filter.push(`${dateField}:ge:${FormatDateFilter(startDate)}`); }
+    if(endDate) { filter.push(`${dateField}:le:${FormatDateFilter(endDate)}`); }
   }
 
   return filter;

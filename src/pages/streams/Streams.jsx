@@ -99,9 +99,8 @@ const Streams = observer(() => {
     await streamListStore.LoadStreamList({reload: true});
   }, 400);
 
-  // Declared tags shape the tenant query (server-side term or full load), so changing them re-runs it.
-  const DeclaredTagQueryKey = () =>
-    `${streamListStore.declaredTagsOnServer.join("|")}#${streamListStore.declaredTagsNeedFullLoad}`;
+  // Selected tags are tenant-query terms, so changing them re-runs it.
+  const DeclaredTagQueryKey = () => streamListStore.tenantTagTerms.join("|");
 
   const SetTagFilter = (tags) => {
     const before = DeclaredTagQueryKey();

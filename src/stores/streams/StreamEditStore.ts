@@ -10,17 +10,26 @@ import {
   SimpleWatermark,
   StreamRecord
 } from "@/utils/stream/stream";
-import {PlayoutFormat, STATUS_MAP, StreamStatus} from "@/utils/constants";
+import {LIVE_STREAM_BASE_TAG, LIVE_STREAM_QUERY_FIELDS, PlayoutFormat, STATUS_MAP, StreamStatus} from "@/utils/constants";
 import {slugify} from "@/utils/helpers";
 import {BUILT_IN_PROFILE_SLUG, defaultConfigProfile} from "@/utils/defaultProfile";
 import {ResolveIngestNodeId} from "@/stores/lib/fabricNodes";
 import {LiveRecordingConfigParams, WriteLiveRecordingConfig} from "@/stores/lib/liveRecordingConfig";
 import {WithWriteToken} from "@/utils/fabric/withWriteToken";
+import {FabricTagsWithUserTags, MergedStreamTags} from "@/stores/lib/fabricTags";
+import {TenantContentFilter} from "@/stores/lib/tenantContent";
 import type RootStore from "@/stores/RootStore";
 import type {AudioDataMap, ProbeData} from "@/stores/streams/StreamDetailStore";
 import {PermissionLevel} from "@/stores/TenantStore";
 
-interface InitLiveStreamObjectParams {
+// Content-group query fields; undefined leaves a field as is, "" removes it.
+export interface StreamQueryFields {
+  assetId?: string;
+  date?: string;
+  titleId?: string;
+}
+
+interface InitLiveStreamObjectParams extends StreamQueryFields {
   objectId: string;
   accessGroup: string;
   description: string;
@@ -34,6 +43,7 @@ interface InitLiveStreamObjectParams {
   retention: number | string;
   persistent: boolean;
   url: string;
+  tags?: string[];
 }
 
 interface DuplicateStreamParams {
@@ -45,7 +55,7 @@ interface DuplicateStreamParams {
   nodeId: string;
 }
 
-interface UpdateDetailMetadataParams {
+interface UpdateDetailMetadataParams extends StreamQueryFields {
   libraryId?: string;
   objectId: string;
   writeToken: string;
@@ -80,7 +90,7 @@ interface UpdateGeneralConfigParams {
     ingressNodeId?: string;
     nodeType?: "dedicated" | "public";
     geo?: string;
-  };
+  } & StreamQueryFields;
   nodeChanged?: boolean;
 }
 
@@ -189,6 +199,8 @@ interface UpdateStreamAudioSettingsParams {
 
 class StreamEditStore {
   rootStore: RootStore;
+  // Progress of MigrateStreamTags; null when idle
+  tagMigration: {total: number, done: number, failed: number} | null = null;
 
   constructor(rootStore: RootStore | Record<string, unknown>) {
     this.rootStore = rootStore as RootStore;
@@ -197,6 +209,45 @@ class StreamEditStore {
 
   get client() {
     return this.rootStore.client;
+  }
+
+  /** Writes user tags: fabric tags on the content-group path (clearing legacy metadata tags), metadata tags otherwise. */
+  *_WriteStreamTags({libraryId, objectId, writeToken, tags}: {libraryId: string, objectId: string, writeToken: string, tags: string[]}): Generator<any, void> {
+    if(this.rootStore.settingsStore.useContentGroup) {
+      const current = yield this.client.ContentObjectTags({objectId, writeToken});
+      yield this.client.SetContentObjectTags({
+        libraryId,
+        writeToken,
+        tags: FabricTagsWithUserTags({current: Array.isArray(current) ? current : [], userTags: tags})
+      });
+    }
+
+    yield this.client.ReplaceMetadata({
+      libraryId,
+      objectId,
+      writeToken,
+      metadataSubtree: "public/asset_metadata/tags",
+      metadata: this.rootStore.settingsStore.useContentGroup ? [] : tags
+    });
+  }
+
+  /** Merges asset_id/date/title_id into the object's query fields (the Fabric call replaces the whole set). */
+  *_WriteQueryFields({libraryId, objectId, writeToken, assetId, date, titleId}: {libraryId: string, objectId: string, writeToken: string} & StreamQueryFields): Generator<any, void> {
+    const updates: [string, string | undefined][] = [
+      [LIVE_STREAM_QUERY_FIELDS.assetId, assetId],
+      [LIVE_STREAM_QUERY_FIELDS.date, date],
+      [LIVE_STREAM_QUERY_FIELDS.titleId, titleId]
+    ];
+    if(updates.every(([, value]) => value === undefined)) { return; }
+
+    const current = yield this.client.ContentObjectQueryFields({objectId, writeToken});
+    const queryFields: Record<string, unknown> = {...(current || {})};
+    updates.forEach(([key, value]) => {
+      if(value === undefined) { return; }
+      if(value === "") { delete queryFields[key]; } else { queryFields[key] = value; }
+    });
+
+    yield this.client.SetContentObjectQueryFields({libraryId, writeToken, queryFields});
   }
 
   // Stream Lifecycle
@@ -217,7 +268,11 @@ class StreamEditStore {
     configProfile,
     retention,
     persistent,
-    url
+    url,
+    tags=[],
+    assetId,
+    date,
+    titleId
   }: InitLiveStreamObjectParams): Generator<any, {objectId: string, slug: string}> {
     try {
       const config = ParseLiveConfigData({
@@ -230,6 +285,13 @@ class StreamEditStore {
       const groupAddress = this.rootStore.tenantStore.accessGroups[accessGroup]?.address;
       const {siteId} = this.rootStore.tenantStore;
       const contentGroups = this.rootStore.settingsStore.useContentGroup && siteId ? [siteId] : undefined;
+      const queryFields = Object.fromEntries(
+        [
+          [LIVE_STREAM_QUERY_FIELDS.assetId, assetId],
+          [LIVE_STREAM_QUERY_FIELDS.date, date],
+          [LIVE_STREAM_QUERY_FIELDS.titleId, titleId]
+        ].filter(([, value]) => value)
+      );
 
       const response = yield this.client.StreamCreate({
         libraryId,
@@ -242,7 +304,11 @@ class StreamEditStore {
           description,
           groups: contentGroups,
           ingressNodeId: nodeId,
-          linkToSite: true,
+          // Content-group streams are found by the group query, not a site link
+          linkToSite: !contentGroups,
+          tags: contentGroups ? FabricTagsWithUserTags({userTags: tags}) : undefined,
+          queryFields: contentGroups ? queryFields : undefined,
+          metadata: !contentGroups && tags.length ? {public: {asset_metadata: {tags}}} : undefined,
           name,
           permission
         }
@@ -323,12 +389,27 @@ class StreamEditStore {
         }
       });
 
-      const options = {
-        linkToSite: true,
+      const options: Record<string, unknown> = {
+        linkToSite: !this.rootStore.settingsStore.useContentGroup,
         name: targetTitle
       };
 
       if(nodeId) { options["ingressNodeId"] = nodeId; }
+
+      const {siteId} = this.rootStore.tenantStore;
+      if(this.rootStore.settingsStore.useContentGroup && siteId) {
+        // CopyContentObject doesn't carry index data, so copy the original's tags and query fields
+        const [originalTags, originalQueryFields] = yield Promise.all([
+          this.client.ContentObjectTags({objectId: originalStream.objectId}).catch(() => []),
+          this.client.ContentObjectQueryFields({objectId: originalStream.objectId}).catch(() => ({}))
+        ]);
+        options.groups = [siteId];
+        options.tags = FabricTagsWithUserTags({
+          current: Array.isArray(originalTags) ? originalTags : [],
+          userTags: originalStream?.tags ?? []
+        });
+        options.queryFields = originalQueryFields || {};
+      }
 
       yield this.client.StreamCreate({
         libraryId,
@@ -518,7 +599,10 @@ class StreamEditStore {
     description,
     displayTitle,
     slug,
-    tags
+    tags,
+    assetId,
+    date,
+    titleId
   }: UpdateDetailMetadataParams): Generator<any, FinalizeContentObjectResponse> {
     try {
       const updateValue = {};
@@ -583,13 +667,15 @@ class StreamEditStore {
         metadata
       });
 
-      yield this.client.ReplaceMetadata({
-        libraryId,
-        objectId,
-        writeToken,
-        metadataSubtree: "public/asset_metadata/tags",
-        metadata: tags ?? []
-      });
+      yield this._WriteStreamTags({libraryId, objectId, writeToken, tags: tags ?? []});
+      updateValue["tags"] = tags ?? [];
+
+      if(this.rootStore.settingsStore.useContentGroup) {
+        yield this._WriteQueryFields({libraryId, objectId, writeToken, assetId, date, titleId});
+        if(assetId !== undefined) { updateValue["assetId"] = assetId || undefined; }
+        if(date !== undefined) { updateValue["date"] = date || undefined; }
+        if(titleId !== undefined) { updateValue["titleId"] = titleId || undefined; }
+      }
 
       let response: FinalizeContentObjectResponse;
       if(finalize) {
@@ -708,7 +794,7 @@ class StreamEditStore {
     updateAccessGroup=false,
     removeAccessGroup
   }: UpdateGeneralConfigParams): Generator<any, void> {
-    const {accessGroup, name, url, description, displayTitle, permission, tags, ingressNodeId, nodeType, geo} = formData;
+    const {accessGroup, name, url, description, displayTitle, permission, tags, ingressNodeId, nodeType, geo, assetId, date, titleId} = formData;
 
     if(!libraryId) {
       libraryId = yield this.client.ContentObjectLibraryId({objectId});
@@ -748,6 +834,9 @@ class StreamEditStore {
       description,
       displayTitle,
       tags,
+      assetId,
+      date,
+      titleId,
       slug,
       writeToken,
       finalize: false
@@ -1048,7 +1137,9 @@ class StreamEditStore {
         commitMessage: "Apply live stream configuration"
       });
 
-      yield this.rootStore.settingsStore.SaveStreamLink({objectId, slug});
+      if(!this.rootStore.settingsStore.useContentGroup) {
+        yield this.rootStore.settingsStore.SaveStreamLink({objectId, slug});
+      }
 
       const response = yield this.rootStore.streamStatusStore.CheckStatus({
         objectId
@@ -1661,13 +1752,7 @@ class StreamEditStore {
       const libraryId = yield this.client.ContentObjectLibraryId({objectId});
       const {writeToken} = yield this.client.EditContentObject({libraryId, objectId});
 
-      yield this.client.ReplaceMetadata({
-        libraryId,
-        objectId,
-        writeToken,
-        metadataSubtree: "public/asset_metadata/tags",
-        metadata: tags
-      });
+      yield this._WriteStreamTags({libraryId, objectId, writeToken, tags});
 
       yield this.client.FinalizeContentObject({
         libraryId,
@@ -1699,12 +1784,60 @@ class StreamEditStore {
       if(staleFilter.length > 0) {
         listStore.SetTableTagFilter(listStore.tableTagFilter.filter(t => !staleFilter.includes(t)));
         yield listStore.LoadStreamList({reload: true});
+      } else if(this.rootStore.settingsStore.useContentGroup && listStore.activeTagFilter.length > 0) {
+        // Tag filtering is server-side, so re-query for streams that gained or lost a filtered tag
+        yield listStore.LoadStreamList({reload: true});
       }
     } catch(error) {
       // eslint-disable-next-line no-console
       console.error("Failed to update stream tags (batch).", error);
       throw error;
     }
+  }
+
+  SetTagMigration = (progress: {total: number, done: number, failed: number} | null) => {
+    this.tagMigration = progress;
+  };
+
+  /**
+   * One-time move of every content-group stream's `public/asset_metadata/tags` into fabric tags,
+   * so the server-side tag filter sees them. Also adds the base tag. Returns the final counts.
+   */
+  *MigrateStreamTags(): Generator<any, {total: number, done: number, failed: number}> {
+    const {siteId} = this.rootStore.tenantStore;
+    if(!this.rootStore.settingsStore.useContentGroup || !siteId) { return {total: 0, done: 0, failed: 0}; }
+
+    const versions = yield this.rootStore.streamListStore._FetchAllTenantPages(TenantContentFilter(siteId));
+    const pending = (versions || []).filter(version => {
+      const metaTags = version.meta?.public?.asset_metadata?.tags;
+      return (Array.isArray(metaTags) && metaTags.length > 0) || !version.tags?.includes(LIVE_STREAM_BASE_TAG);
+    });
+
+    const progress = {total: pending.length, done: 0, failed: 0};
+    this.SetTagMigration({...progress});
+
+    yield this.client.utils.LimitedMap(5, pending, async version => {
+      try {
+        await WithWriteToken(
+          {client: this.client, objectId: version.id, libraryId: version.qlib_id, commitMessage: "Migrate stream tags to fabric tags"},
+          async ({libraryId, objectId, writeToken}) => {
+            const userTags = MergedStreamTags({metaTags: version.meta?.public?.asset_metadata?.tags, fabricTags: version.tags});
+            await this._WriteStreamTags({libraryId, objectId, writeToken, tags: userTags});
+          }
+        );
+        progress.done++;
+      } catch(error) {
+        progress.failed++;
+        // eslint-disable-next-line no-console
+        console.error(`Failed to migrate tags for ${version.id}`, error);
+      }
+      this.SetTagMigration({...progress});
+    });
+
+    this.SetTagMigration(null);
+    yield this.rootStore.streamListStore.LoadStreamList({reload: true});
+
+    return progress;
   }
 }
 

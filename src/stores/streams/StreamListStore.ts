@@ -1,16 +1,21 @@
 // Streams-page list: loading, paging, filtering, and the unscoped set used by stream pickers.
 import {makeAutoObservable} from "mobx";
-import {WithTimeout, FormatDateFilter, FormatStreamDate, GetDateRangePreset, DEFAULT_DATE_PRESET, type DateRangePreset} from "@/utils/helpers";
+import {WithTimeout, FormatDateFilter, GetDateRangePreset, DEFAULT_DATE_PRESET, type DateRangePreset} from "@/utils/helpers";
 import type RootStore from "@/stores/RootStore";
+import {LIVE_STREAM_QUERY_FIELDS} from "@/utils/constants";
+import {MergedStreamTags} from "@/stores/lib/fabricTags";
 import type {StreamInfo} from "@/stores/TenantStore";
 import {
+  NameTerm,
   NextTenantPageStart,
   StreamInfoFromMeta,
   StreamInfoFromTenantVersion,
   StreamListDataFromMeta,
+  TENANT_CONTENT_INCLUDE,
   TENANT_CONTENT_PAGE_SIZE,
   TENANT_CONTENT_SELECT,
   TenantContentFilter,
+  UserTagTerm,
   type StreamListData,
   type TenantContentVersion
 } from "@/stores/lib/tenantContent";
@@ -70,7 +75,7 @@ class StreamListStore {
   _tenantContentPromise: Promise<void> | null = null;
   _tenantContentFilterKey: string | null = null;
   _tenantContentCursor = 0;
-  _tenantContentQuery: {siteId: string, dateRange?: [Date | null, Date | null], nameFilter?: string[]} | null = null;
+  _tenantContentQuery: {siteId: string, dateRange?: [Date | null, Date | null], terms?: string[]} | null = null;
   // Bumped when the paged query restarts or the date filter changes; stale "load more" fetches discard against it.
   _tenantContentEpoch = 0;
   // Legacy site-object stream list (useContentGroup off); private cache behind _LoadSiteStreams.
@@ -139,23 +144,13 @@ class StreamListStore {
       !!stream.tags?.includes(tag);
   };
 
-  get selectedDeclaredTags(): string[] {
-    return this.activeTagFilter.filter(this.IsNameTag);
-  }
-
-  // A lone selected declared tag is sent to the tenant query; any more tags make the filter an OR, which the query (AND-only) can't express
-  get declaredTagsOnServer(): string[] {
-    return this.activeTagFilter.length === 1 ? this.selectedDeclaredTags : [];
-  }
-
-  // Selected tags matched client-side (metadata tags, or several tags OR'd), so the page loads the full set
-  get declaredTagsNeedFullLoad(): boolean {
-    return this.activeTagFilter.some(t => !this.declaredTagsOnServer.includes(t));
-  }
-
-  // Name terms (AND'd) sent to the tenant query: server-side declared tags only; search text is client-side
-  get tenantNameTerms(): string[] {
-    return this.declaredTagsOnServer.filter(Boolean);
+  /**
+   * One TenantContent term per selected tag (content-group path): the RADIO name tag matches `name`,
+   * every other tag its fabric tag. Several terms are OR'd by running one query per term.
+   */
+  get tenantTagTerms(): string[] {
+    if(!this.rootStore.settingsStore.useContentGroup) { return []; }
+    return this.activeTagFilter.filter(Boolean).map(tag => this.IsNameTag(tag) ? NameTerm(tag) : UserTagTerm(tag));
   }
 
   // Search text is matched client-side (title, id, tags), so an active search loads the full set without paging
@@ -184,32 +179,18 @@ class StreamListStore {
     return /^iq__[A-Za-z0-9]*$/.test(this.tableFilter.trim());
   }
 
-  // Tags matched client-side load the full set unscoped by date, so the selected date range is applied here
-  get dateScopedClientSide(): boolean {
-    const {useDateFilter, useContentGroup} = this.rootStore.settingsStore;
-    return useDateFilter && useContentGroup && this.declaredTagsNeedFullLoad && !this.tableFilterIsObjectId;
-  }
-
-  // Client-side tag + text filtering (date scoping is server-side unless dateScopedClientSide). Text matches title, id and metadata tags.
+  // Client-side text filtering, plus tag filtering on the legacy path (the content-group query applies tags server-side). Text matches title, id and tags.
   get filteredStreams(): StreamInfo[] {
     const filter = this.tableFilter.toLowerCase().trim();
-    // A server-side declared tag is already applied by the tenant query
-    const tagFilter = this.rootStore.settingsStore.useContentGroup ?
-      this.activeTagFilter.filter(t => !this.declaredTagsOnServer.includes(t)) :
-      this.activeTagFilter;
-    const [start, end] = this.dateScopedClientSide ? this.dateRangeFilter : [null, null];
-    const startKey = start ? FormatDateFilter(start) : "";
-    const endKey = end ? FormatDateFilter(end) : "";
+    const tagFilter = this.rootStore.settingsStore.useContentGroup ? [] : this.activeTagFilter;
     return Object.values(this.rootStore.streamStatusStore.streams || {}).filter(s => {
-      const date = FormatStreamDate(s.date);
-      const matchesDate = !(startKey || endKey) || (!!date && (!startKey || date >= startKey) && (!endKey || date <= endKey));
       const matchesText = !filter ||
         s.title?.toLowerCase().includes(filter) ||
         s.objectId?.toLowerCase().includes(filter) ||
         s.tags?.some(t => t.toLowerCase().includes(filter));
       const matchesTags = tagFilter.length === 0 ||
         tagFilter.some(tag => this.StreamMatchesTag(s, tag));
-      return matchesDate && matchesText && matchesTags;
+      return matchesText && matchesTags;
     });
   }
 
@@ -284,15 +265,15 @@ class StreamListStore {
   _TenantQuery({scoped=true}: {scoped?: boolean} = {}) {
     const {siteId} = this.rootStore.tenantStore;
     const {useDateFilter} = this.rootStore.settingsStore;
-    // An object-id search ("iq__…") can't be expressed as a TenantContent filter, and
-    // client-side tag matches need every stream, so both load the full set.
-    const fullScan = this.tableFilterIsObjectId || this.declaredTagsNeedFullLoad;
+    const terms = scoped ? this.tenantTagTerms : [];
 
     return {
       siteId,
-      dateRange: (scoped && useDateFilter && !fullScan ? this.dateRangeFilter : [null, null]) as [Date | null, Date | null],
-      nameFilter: scoped ? this.tenantNameTerms : [],
-      paged: scoped && !this.searchNeedsFullLoad && !this.declaredTagsNeedFullLoad
+      // An object-id search ("iq__…") can't be expressed as a TenantContent filter, so it loads every date.
+      dateRange: (scoped && useDateFilter && !this.tableFilterIsObjectId ? this.dateRangeFilter : [null, null]) as [Date | null, Date | null],
+      terms,
+      // Several tag terms run one query each, which isn't paged.
+      paged: scoped && !this.searchNeedsFullLoad && terms.length <= 1
     };
   }
 
@@ -428,7 +409,12 @@ class StreamListStore {
               `ContentObjectMetadata(${objectId})`
             );
             const slug = slugs[objectId] ?? objectId;
-            streams[slug] = {...StreamInfoFromMeta(meta || {}), slug, objectId, libraryId} as StreamInfo;
+            const info = StreamInfoFromMeta(meta || {});
+            if(this.rootStore.settingsStore.useContentGroup) {
+              const fabricTags = await this.client.ContentObjectTags({objectId}).catch(() => []);
+              info.tags = MergedStreamTags({metaTags: info.tags, fabricTags});
+            }
+            streams[slug] = {...info, slug, objectId, libraryId} as StreamInfo;
           } catch(error) {
             // eslint-disable-next-line no-console
             console.error(`Failed to load mapped stream ${objectId}`, error);
@@ -474,11 +460,37 @@ class StreamListStore {
     return slugs;
   }
 
+  /** Every page of a TenantContent query. */
+  *_FetchAllTenantPages(filter: string[]): Generator<any, TenantContentVersion[]> {
+    let start = 0;
+    let versions: TenantContentVersion[] = [];
+
+    while(true) {
+      const {versions: page, paging} = yield this.client.TenantContent({
+        filter,
+        start,
+        limit: TENANT_CONTENT_PAGE_SIZE,
+        include: TENANT_CONTENT_INCLUDE,
+        select: TENANT_CONTENT_SELECT
+      });
+
+      const received = (page ?? []).length;
+      versions = versions.concat(page ?? []);
+
+      const next = NextTenantPageStart({paging, start, received, limit: TENANT_CONTENT_PAGE_SIZE});
+      if(next === null) { break; }
+      start = next;
+    }
+
+    return versions;
+  }
+
   /**
    * paged=true fetches only the first page and records a resume cursor for
    * LoadMoreTenantLiveStreamContent; otherwise loops through every page.
+   * Several terms are OR'd: one full query per term, merged by object id (never paged).
    */
-  *LoadTenantLiveStreamContent({siteId, dateRange, nameFilter, force=false, paged=false}: {siteId?: string, dateRange?: [Date | null, Date | null], nameFilter?: string[], force?: boolean, paged?: boolean} = {}): Generator<any, StreamMap> {
+  *LoadTenantLiveStreamContent({siteId, dateRange, terms, force=false, paged=false}: {siteId?: string, dateRange?: [Date | null, Date | null], terms?: string[], force?: boolean, paged?: boolean} = {}): Generator<any, StreamMap> {
     if(!siteId) {
       // No site id - skip the tenant query; caller falls back to the site object's list.
       // eslint-disable-next-line no-console
@@ -489,12 +501,13 @@ class StreamListStore {
     }
 
     const [startDate, endDate] = dateRange || [null, null];
-    const name = (nameFilter || []).map(n => n.trim()).filter(Boolean);
+    const queryTerms = (terms || []).map(t => t.trim()).filter(Boolean);
+    if(queryTerms.length > 1) { paged = false; }
     const filterKey = JSON.stringify([
       siteId,
       startDate ? FormatDateFilter(startDate) : null,
       endDate ? FormatDateFilter(endDate) : null,
-      name,
+      queryTerms,
       paged
     ]);
 
@@ -512,37 +525,34 @@ class StreamListStore {
     this._tenantContent = {};
     this.tenantContentHasMore = false;
     this._tenantContentCursor = 0;
-    this._tenantContentQuery = {siteId, dateRange, nameFilter: name};
+    this._tenantContentQuery = {siteId, dateRange, terms: queryTerms};
     // Any "load more" still in flight from a prior query is now stale.
     const epoch = ++this._tenantContentEpoch;
 
     try {
-      const filter = TenantContentFilter(siteId, dateRange, name);
-      let start = 0;
       let versions: TenantContentVersion[] = [];
 
-      while(true) {
+      if(queryTerms.length > 1) {
+        const results: TenantContentVersion[][] = yield Promise.all(
+          queryTerms.map(term => this._FetchAllTenantPages(TenantContentFilter(siteId, dateRange, [term])))
+        );
+        versions = results.flat();
+      } else if(paged) {
         const {versions: page, paging} = yield this.client.TenantContent({
-          filter,
-          start,
+          filter: TenantContentFilter(siteId, dateRange, queryTerms),
+          start: 0,
           limit: TENANT_CONTENT_PAGE_SIZE,
+          include: TENANT_CONTENT_INCLUDE,
           select: TENANT_CONTENT_SELECT
         });
 
-        const received = (page ?? []).length;
-        versions = versions.concat(page ?? []);
-
-        const next = NextTenantPageStart({paging, start, received, limit: TENANT_CONTENT_PAGE_SIZE});
-
-        if(paged) {
-          // One page per call - remember where to resume and stop.
-          this._tenantContentCursor = next ?? start;
-          this.tenantContentHasMore = next !== null;
-          break;
-        }
-
-        if(next === null) { break; }
-        start = next;
+        versions = page ?? [];
+        // One page per call - remember where to resume.
+        const next = NextTenantPageStart({paging, start: 0, received: versions.length, limit: TENANT_CONTENT_PAGE_SIZE});
+        this._tenantContentCursor = next ?? 0;
+        this.tenantContentHasMore = next !== null;
+      } else {
+        versions = yield this._FetchAllTenantPages(TenantContentFilter(siteId, dateRange, queryTerms));
       }
 
       // A newer query started meanwhile - don't clobber its state with stale rows.
@@ -579,14 +589,15 @@ class StreamListStore {
     const epoch = this._tenantContentEpoch;
 
     try {
-      const {siteId, dateRange, nameFilter} = this._tenantContentQuery;
-      const filter = TenantContentFilter(siteId, dateRange, nameFilter);
+      const {siteId, dateRange, terms} = this._tenantContentQuery;
+      const filter = TenantContentFilter(siteId, dateRange, terms);
       const start = this._tenantContentCursor;
 
       const {versions, paging} = yield this.client.TenantContent({
         filter,
         start,
         limit: TENANT_CONTENT_PAGE_SIZE,
+        include: TENANT_CONTENT_INCLUDE,
         select: TENANT_CONTENT_SELECT
       });
 
@@ -708,25 +719,8 @@ class StreamListStore {
       let streamMetadata: StreamMap = {};
 
       if(siteId && this.rootStore.settingsStore.useContentGroup) {
-        const filter = TenantContentFilter(siteId); // no date range - full set
-        let start = 0;
-        let versions: TenantContentVersion[] = [];
-
-        while(true) {
-          const {versions: page, paging} = yield this.client.TenantContent({
-            filter,
-            start,
-            limit: TENANT_CONTENT_PAGE_SIZE,
-            select: TENANT_CONTENT_SELECT
-          });
-
-          const received = (page ?? []).length;
-          versions = versions.concat(page ?? []);
-
-          const next = NextTenantPageStart({paging, start, received, limit: TENANT_CONTENT_PAGE_SIZE});
-          if(next === null) { break; }
-          start = next;
-        }
+        // No date range - full set
+        const versions: TenantContentVersion[] = yield this._FetchAllTenantPages(TenantContentFilter(siteId));
 
         streamMetadata = Object.fromEntries(
           versions
@@ -771,38 +765,20 @@ class StreamListStore {
   }
 
   /**
-   * Load and enrich only the streams in one group (query_fields.title_id).
-   * TODO: server-side title_id filter once the group-data source lands.
+   * Load and enrich only the streams in one group (title_id query field).
    */
   *FetchStreamsByTitleId(titleId: string): Generator<any, StreamMap> {
     const siteId = this.rootStore.tenantStore.siteId;
     if(!siteId || !titleId) { return {}; }
 
-    const filter = TenantContentFilter(siteId);
-    let start = 0;
-    let versions: TenantContentVersion[] = [];
-
-    while(true) {
-      const {versions: page, paging} = yield this.client.TenantContent({
-        filter,
-        start,
-        limit: TENANT_CONTENT_PAGE_SIZE,
-        select: TENANT_CONTENT_SELECT
-      });
-
-      const received = (page ?? []).length;
-      versions = versions.concat(page ?? []);
-
-      const next = NextTenantPageStart({paging, start, received, limit: TENANT_CONTENT_PAGE_SIZE});
-      if(next === null) { break; }
-      start = next;
-    }
+    const versions: TenantContentVersion[] = yield this._FetchAllTenantPages(
+      TenantContentFilter(siteId, undefined, [`qf.${LIVE_STREAM_QUERY_FIELDS.titleId}:eq:${titleId}`])
+    );
 
     const streamMetadata: StreamMap = Object.fromEntries(
       versions
         .filter(({id, hash}) => id && hash)
         .map(version => [version.id, StreamInfoFromTenantVersion(version) as StreamInfo])
-        .filter(([, info]) => (info as StreamInfo).titleId === titleId)
     );
 
     return yield this._EnrichStreams({streamMetadata, fetchObjectData: false});

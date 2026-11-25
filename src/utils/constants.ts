@@ -211,8 +211,10 @@ export const RETENTION_TEXT: Record<string, string> = {
   2635200: "1 Month"
 };
 
-export const LIVE_STREAM_DATE_TAG_KEY = "elv:date";
-export const LIVE_STREAM_DATE_TAG_PREFIX = "elv:date:";
+// Content-group streams: fabric tags and query fields
+export const LIVE_STREAM_BASE_TAG = "elv:media:live_stream";
+export const LIVE_STREAM_USER_TAG_PREFIX = "elv:media:live_stream:tag:";
+export const LIVE_STREAM_QUERY_FIELDS = {assetId: "asset_id", date: "date", titleId: "title_id"} as const;
 
 export const FABRIC_NODE_REGIONS = [
   {value: "na-east-north", label: "NA Northeast"},

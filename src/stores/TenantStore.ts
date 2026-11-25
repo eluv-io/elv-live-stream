@@ -58,9 +58,11 @@ export interface StreamInfo {
   reconnectionTimeout: number;
   // Placeholder pending API support - object creation date, epoch ms
   createdAt?: number;
+  // Query fields (content-group streams)
   date?: string;
   eventTime?: string;
   titleId?: string;
+  assetId?: string;
   // live_recording_config / live_recording from the tenant query, passed to StreamStatus as mainMeta; consumed once by the first status read.
   queryMainMeta?: {live_recording_config?: any; live_recording?: any};
   // Fields added by LoadSummaryData

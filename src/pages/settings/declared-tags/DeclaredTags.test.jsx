@@ -23,6 +23,10 @@ vi.mock("@/stores/index.ts", () => ({
     loadedDeclaredTags: true,
     LoadDeclaredTags: vi.fn().mockResolvedValue(undefined),
     SaveDeclaredTags: vi.fn().mockResolvedValue(undefined)
+  },
+  streamEditStore: {
+    tagMigration: null,
+    MigrateStreamTags: vi.fn().mockResolvedValue({total: 0, done: 0, failed: 0})
   }
 }));
 

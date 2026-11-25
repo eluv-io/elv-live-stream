@@ -22,6 +22,10 @@ sequenceDiagram
     StreamEditStore-->>UI: {objectId, slug}
 ```
 
+`StreamCreate` options depend on `settingsStore.useContentGroup`:
+- **Content group**: `groups: [siteId]`, `linkToSite: false`, fabric `tags` (`elv:media:live_stream` + `elv:media:live_stream:tag:<NAME>` per user tag) and `queryFields` (`asset_id` / `date` / `title_id`). The stream is found by the group query, never via a site link.
+- **Legacy**: `linkToSite: true` (registers it under the site's `public/asset_metadata/live_streams`), no index data.
+
 `DuplicateStream` is a variant: `CopyContentObject` → `CheckStatus` → `StreamCreate` (options only, no `liveRecordingConfig`) → `CheckStatus` → `LoadStreamMetadata` → `SetStream`.
 
 ## Configuration ("Check Stream" / probe)
@@ -45,7 +49,9 @@ sequenceDiagram
         StreamEditStore->>StreamEditStore: SyncAudioToProbe(writeToken, finalize:false)
     end
     StreamEditStore->>FrameClient: FinalizeContentObject("Apply live stream configuration")
-    StreamEditStore->>SettingsStore: SaveStreamLink(objectId, slug)
+    opt legacy (useContentGroup off)
+        StreamEditStore->>SettingsStore: SaveStreamLink(objectId, slug)
+    end
     StreamEditStore->>StreamStatusStore: CheckStatus
     StreamEditStore->>StreamDetailStore: LoadStreamMetadata
     StreamEditStore->>StreamStatusStore: SetStream(slug, {status, errors, warnings, quality, ...})

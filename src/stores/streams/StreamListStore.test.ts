@@ -19,6 +19,7 @@ const makeStore = ({streams = {}, meta = {} as MetaByObject, tenantContent} = {}
     ContentObjectLibraryId: vi.fn().mockResolvedValue("ilib-x"),
     ContentObjectMetadata: vi.fn().mockImplementation(({objectId}) => Promise.resolve(meta[objectId] ?? null)),
     TenantContent: vi.fn().mockImplementation(tenantContent ?? (() => Promise.resolve({versions: [], paging: {more: false}}))),
+    ContentObjectTags: vi.fn().mockResolvedValue(["elv:media:live_stream", "elv:media:live_stream:tag:vip"]),
     SetNodes: vi.fn(),
     ResetRegion: vi.fn().mockResolvedValue(undefined)
   };
@@ -71,26 +72,49 @@ describe("StreamListStore tenant-query", () => {
     expect(store.loadingTenantLiveStreamContent).toBe(false);
   });
 
-  it("passes the name search to the tenant query as a name:co: filter", async () => {
+  it("AND's a single term into the tenant query and requests fabric tags", async () => {
     const tenantContent = vi.fn().mockResolvedValue({versions: [], paging: {more: false}});
     const {store} = makeStore({tenantContent});
 
-    await store.LoadTenantLiveStreamContent({siteId: "iq__site", nameFilter: ["  Final Match  "]});
+    await store.LoadTenantLiveStreamContent({siteId: "iq__site", terms: ["  name:co:Final Match  "]});
 
     expect(tenantContent).toHaveBeenCalledWith(expect.objectContaining({
-      filter: ["group:eq:iq__site", "name:co:Final Match"]
+      filter: ["group:eq:iq__site", "name:co:Final Match"],
+      include: ["fields", "tags"]
     }));
   });
 
-  it("omits the name filter when the search is blank and carries it into load-more", async () => {
+  it("carries a single term into load-more", async () => {
     const tenantContent = vi.fn().mockResolvedValue({versions: [], paging: {more: true}});
     const {store} = makeStore({tenantContent});
+    const term = "tag:eq:elv:media:live_stream:tag:vip";
 
-    await store.LoadTenantLiveStreamContent({siteId: "iq__site", nameFilter: ["quarterfinal"], paged: true});
-    expect(tenantContent).toHaveBeenLastCalledWith(expect.objectContaining({filter: ["group:eq:iq__site", "name:co:quarterfinal"]}));
+    await store.LoadTenantLiveStreamContent({siteId: "iq__site", terms: [term], paged: true});
+    expect(tenantContent).toHaveBeenLastCalledWith(expect.objectContaining({filter: ["group:eq:iq__site", term]}));
+    expect(store.tenantContentHasMore).toBe(true);
 
     await store.LoadMoreTenantLiveStreamContent();
-    expect(tenantContent).toHaveBeenLastCalledWith(expect.objectContaining({filter: ["group:eq:iq__site", "name:co:quarterfinal"]}));
+    expect(tenantContent).toHaveBeenLastCalledWith(expect.objectContaining({filter: ["group:eq:iq__site", term]}));
+  });
+
+  it("ORs several terms with one unpaged query each, unioned by object id", async () => {
+    const tenantContent = vi.fn().mockImplementation(({filter}) => Promise.resolve({
+      versions: filter.includes("name:co:RADIO") ?
+        [{id: "iq__r", hash: "hq__r"}, {id: "iq__both", hash: "hq__both"}] :
+        [{id: "iq__v", hash: "hq__v"}, {id: "iq__both", hash: "hq__both"}],
+      paging: {more: false}
+    }));
+    const {store} = makeStore({tenantContent});
+
+    const content = await store.LoadTenantLiveStreamContent({
+      siteId: "iq__site",
+      terms: ["name:co:RADIO", "tag:eq:elv:media:live_stream:tag:vip"],
+      paged: true
+    });
+
+    expect(tenantContent).toHaveBeenCalledTimes(2);
+    expect(Object.keys(content).sort()).toEqual(["iq__both", "iq__r", "iq__v"]);
+    expect(store.tenantContentHasMore).toBe(false);
   });
 
   it("skips the radio-stream merge query when the request isn't date-scoped", async () => {
@@ -153,7 +177,7 @@ describe("StreamListStore.filteredStreams", () => {
   });
 });
 
-describe("StreamListStore declared tags (OR semantics)", () => {
+describe("StreamListStore tag terms", () => {
   const streams = {
     r: {slug: "r", objectId: "iq__r", title: "Radio One", tags: []},
     f: {slug: "f", objectId: "iq__f", title: "Finals", tags: ["Finals"]},
@@ -169,25 +193,23 @@ describe("StreamListStore declared tags (OR semantics)", () => {
     return store;
   };
 
-  it("sends a lone RADIO tag to the tenant query as a name filter", () => {
-    const store = makeTagStore(["RADIO"]);
-
-    expect(store.tenantNameTerms).toEqual(["RADIO"]);
-    expect(store.declaredTagsNeedFullLoad).toBe(false);
-  });
-
-  it("matches other declared tags client-side by metadata tag", () => {
-    const store = makeTagStore(["Finals"]);
-
-    expect(store.tenantNameTerms).toEqual([]);
-    expect(store.filteredStreams.map((s: any) => s.slug)).toEqual(["f"]);
-  });
-
-  it("ORs RADIO with a metadata tag client-side over a full load", () => {
+  it("maps RADIO to a name term and other tags to fabric tag terms", () => {
     const store = makeTagStore(["RADIO", "vip"]);
 
-    expect(store.tenantNameTerms).toEqual([]);
-    expect(store.declaredTagsNeedFullLoad).toBe(true);
+    expect(store.tenantTagTerms).toEqual(["name:co:RADIO", "tag:eq:elv:media:live_stream:tag:vip"]);
+  });
+
+  it("leaves tag filtering to the server on the content-group path", () => {
+    const store = makeTagStore(["Finals"]);
+
+    expect(store.filteredStreams.map((s: any) => s.slug)).toEqual(["r", "f", "o"]);
+  });
+
+  it("matches tags client-side on the legacy path, with no tenant terms", () => {
+    const store = makeTagStore(["RADIO", "vip"]);
+    store.rootStore.settingsStore.useContentGroup = false;
+
+    expect(store.tenantTagTerms).toEqual([]);
     expect(store.filteredStreams.map((s: any) => s.slug)).toEqual(["r", "o"]);
   });
 });
@@ -252,7 +274,7 @@ describe("StreamListStore._TenantQuery", () => {
     store.rootStore.settingsStore.useDateFilter = true;
     store.dateRangeFilter = range;
 
-    expect(store._TenantQuery()).toEqual({siteId: "iq__site", dateRange: range, nameFilter: [], paged: true});
+    expect(store._TenantQuery()).toEqual({siteId: "iq__site", dateRange: range, terms: [], paged: true});
   });
 
   it("loads the full unpaged set for an object-id search", () => {
@@ -262,7 +284,7 @@ describe("StreamListStore._TenantQuery", () => {
     store.dateRangeFilter = range;
     store.SetTableFilter("iq__abc");
 
-    expect(store._TenantQuery()).toEqual({siteId: "iq__site", dateRange: [null, null], nameFilter: [], paged: false});
+    expect(store._TenantQuery()).toEqual({siteId: "iq__site", dateRange: [null, null], terms: [], paged: false});
   });
 
   it("drops scoping, name terms and paging when unscoped", () => {
@@ -271,7 +293,20 @@ describe("StreamListStore._TenantQuery", () => {
     store.rootStore.settingsStore.useDateFilter = true;
     store.dateRangeFilter = range;
 
-    expect(store._TenantQuery({scoped: false})).toEqual({siteId: "iq__site", dateRange: [null, null], nameFilter: [], paged: false});
+    expect(store._TenantQuery({scoped: false})).toEqual({siteId: "iq__site", dateRange: [null, null], terms: [], paged: false});
+  });
+
+  it("keeps date scope and paging for one tag term, but not for several", () => {
+    const {store} = makeStore();
+    Object.assign(store.rootStore.tenantStore, {siteId: "iq__site"});
+    Object.assign(store.rootStore.settingsStore, {useDateFilter: true, useContentGroup: true});
+    store.dateRangeFilter = range;
+
+    store.RestoreTableTagFilter(["vip"]);
+    expect(store._TenantQuery()).toEqual({siteId: "iq__site", dateRange: range, terms: ["tag:eq:elv:media:live_stream:tag:vip"], paged: true});
+
+    store.RestoreTableTagFilter(["vip", "Finals"]);
+    expect(store._TenantQuery()).toMatchObject({dateRange: range, paged: false});
   });
 });
 
@@ -308,7 +343,7 @@ describe("StreamListStore.LoadMappedStreams", () => {
     expect(client.ContentObjectMetadata).toHaveBeenCalledTimes(2);
     const {streams} = store.rootStore.streamStatusStore;
     expect(Object.keys(streams).sort()).toEqual(["iq__a", "iq__b"]);
-    expect(streams.iq__a).toEqual(expect.objectContaining({objectId: "iq__a", libraryId: "ilib-x", title: "Mapped"}));
+    expect(streams.iq__a).toEqual(expect.objectContaining({objectId: "iq__a", libraryId: "ilib-x", title: "Mapped", tags: ["vip"]}));
     // Cached for the first status read, so the poller needs no extra metadata call.
     expect(streams.iq__a.queryMainMeta).toBeDefined();
     expect(store.streamsScope).toBe("mapped");
