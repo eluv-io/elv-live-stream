@@ -19,7 +19,7 @@ export const FabricTagsWithUserTags = ({current=[], userTags}: {current?: string
   return Array.from(new Set([LIVE_STREAM_BASE_TAG, ...kept, ...userTags.filter(Boolean).map(FabricUserTag)]));
 };
 
-/** De-duplicated union of legacy metadata tags and fabric user tags. */
+/** Union of legacy metadata tags and fabric user tags, without duplicates. */
 export const MergedStreamTags = ({metaTags, fabricTags}: {metaTags?: unknown, fabricTags?: unknown}): string[] => {
   const meta = Array.isArray(metaTags) ? metaTags.filter((tag): tag is string => typeof tag === "string" && !!tag) : [];
   return Array.from(new Set([...meta, ...UserTagsFromFabricTags(fabricTags)]));
