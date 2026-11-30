@@ -1,16 +1,5 @@
 import {describe, it, expect} from "vitest";
-import {NameTerm, NextTenantPageStart, QueryFieldValue, StreamInfoFromTenantVersion, TenantContentFilter, UserTagTerm} from "@/stores/lib/tenantContent";
-
-describe("QueryFieldValue", () => {
-  it("returns the first entry of an array field", () => {
-    expect(QueryFieldValue({name: ["a", "b"]}, "name")).toBe("a");
-  });
-
-  it("returns undefined for missing or empty values", () => {
-    expect(QueryFieldValue(undefined, "name")).toBeUndefined();
-    expect(QueryFieldValue({name: ""}, "name")).toBeUndefined();
-  });
-});
+import {NameTerm, NextTenantPageStart, StreamInfoFromTenantVersion, TenantContentFilter, UserTagTerm} from "@/stores/lib/tenantContent";
 
 describe("TenantContentFilter", () => {
   it("scopes to the site group only when no range or names are given", () => {

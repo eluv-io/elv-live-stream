@@ -4,6 +4,7 @@ import {WithTimeout, FormatDateFilter, GetDateRangePreset, DEFAULT_DATE_PRESET, 
 import type RootStore from "@/stores/RootStore";
 import {LIVE_STREAM_QUERY_FIELDS} from "@/utils/constants";
 import {MergedStreamTags} from "@/stores/lib/fabricTags";
+import {FetchFabricTags} from "@/stores/lib/streamIndex";
 import type {StreamInfo} from "@/stores/TenantStore";
 import {
   NameTerm,
@@ -411,7 +412,7 @@ class StreamListStore {
             const slug = slugs[objectId] ?? objectId;
             const info = StreamInfoFromMeta(meta || {});
             if(this.rootStore.settingsStore.useContentGroup) {
-              const fabricTags = await this.client.ContentObjectTags({objectId}).catch(() => []);
+              const fabricTags = await FetchFabricTags(this.client, objectId);
               info.tags = MergedStreamTags({metaTags: info.tags, fabricTags});
             }
             streams[slug] = {...info, slug, objectId, libraryId} as StreamInfo;

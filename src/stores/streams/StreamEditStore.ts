@@ -10,7 +10,7 @@ import {
   SimpleWatermark,
   StreamRecord
 } from "@/utils/stream/stream";
-import {LIVE_STREAM_BASE_TAG, LIVE_STREAM_QUERY_FIELDS, PlayoutFormat, STATUS_MAP, StreamStatus} from "@/utils/constants";
+import {LIVE_STREAM_BASE_TAG, PlayoutFormat, STATUS_MAP, StreamStatus} from "@/utils/constants";
 import {slugify} from "@/utils/helpers";
 import {BUILT_IN_PROFILE_SLUG, defaultConfigProfile} from "@/utils/defaultProfile";
 import {ResolveIngestNodeId} from "@/stores/lib/fabricNodes";
@@ -18,16 +18,10 @@ import {LiveRecordingConfigParams, WriteLiveRecordingConfig} from "@/stores/lib/
 import {WithWriteToken} from "@/utils/fabric/withWriteToken";
 import {FabricTagsWithUserTags, MergedStreamTags} from "@/stores/lib/fabricTags";
 import {TenantContentFilter} from "@/stores/lib/tenantContent";
+import {FetchIndexData, MergeQueryFields, QueryFieldsFromStream, type StreamQueryFields} from "@/stores/lib/streamIndex";
 import type RootStore from "@/stores/RootStore";
 import type {AudioDataMap, ProbeData} from "@/stores/streams/StreamDetailStore";
 import {PermissionLevel} from "@/stores/TenantStore";
-
-// Content-group query fields; undefined leaves a field as is, "" removes it.
-export interface StreamQueryFields {
-  assetId?: string;
-  date?: string;
-  titleId?: string;
-}
 
 interface InitLiveStreamObjectParams extends StreamQueryFields {
   objectId: string;
@@ -233,19 +227,11 @@ class StreamEditStore {
 
   /** Merges asset_id/date/title_id into the object's query fields (the Fabric call replaces the whole set). */
   *_WriteQueryFields({libraryId, objectId, writeToken, assetId, date, titleId}: {libraryId: string, objectId: string, writeToken: string} & StreamQueryFields): Generator<any, void> {
-    const updates: [string, string | undefined][] = [
-      [LIVE_STREAM_QUERY_FIELDS.assetId, assetId],
-      [LIVE_STREAM_QUERY_FIELDS.date, date],
-      [LIVE_STREAM_QUERY_FIELDS.titleId, titleId]
-    ];
-    if(updates.every(([, value]) => value === undefined)) { return; }
+    const updates = {assetId, date, titleId};
+    if(Object.values(updates).every(value => value === undefined)) { return; }
 
     const current = yield this.client.ContentObjectQueryFields({objectId, writeToken});
-    const queryFields: Record<string, unknown> = {...(current || {})};
-    updates.forEach(([key, value]) => {
-      if(value === undefined) { return; }
-      if(value === "") { delete queryFields[key]; } else { queryFields[key] = value; }
-    });
+    const queryFields = MergeQueryFields(current, updates);
 
     yield this.client.SetContentObjectQueryFields({libraryId, writeToken, queryFields});
   }
@@ -285,13 +271,7 @@ class StreamEditStore {
       const groupAddress = this.rootStore.tenantStore.accessGroups[accessGroup]?.address;
       const {siteId} = this.rootStore.tenantStore;
       const contentGroups = this.rootStore.settingsStore.useContentGroup && siteId ? [siteId] : undefined;
-      const queryFields = Object.fromEntries(
-        [
-          [LIVE_STREAM_QUERY_FIELDS.assetId, assetId],
-          [LIVE_STREAM_QUERY_FIELDS.date, date],
-          [LIVE_STREAM_QUERY_FIELDS.titleId, titleId]
-        ].filter(([, value]) => value)
-      );
+      const queryFields = QueryFieldsFromStream({assetId, date, titleId});
 
       const response = yield this.client.StreamCreate({
         libraryId,
@@ -399,16 +379,10 @@ class StreamEditStore {
       const {siteId} = this.rootStore.tenantStore;
       if(this.rootStore.settingsStore.useContentGroup && siteId) {
         // CopyContentObject doesn't carry index data, so copy the original's tags and query fields
-        const [originalTags, originalQueryFields] = yield Promise.all([
-          this.client.ContentObjectTags({objectId: originalStream.objectId}).catch(() => []),
-          this.client.ContentObjectQueryFields({objectId: originalStream.objectId}).catch(() => ({}))
-        ]);
+        const {fabricTags, queryFields} = yield FetchIndexData(this.client, originalStream.objectId);
         options.groups = [siteId];
-        options.tags = FabricTagsWithUserTags({
-          current: Array.isArray(originalTags) ? originalTags : [],
-          userTags: originalStream?.tags ?? []
-        });
-        options.queryFields = originalQueryFields || {};
+        options.tags = FabricTagsWithUserTags({current: fabricTags, userTags: originalStream?.tags ?? []});
+        options.queryFields = queryFields;
       }
 
       yield this.client.StreamCreate({
@@ -672,9 +646,9 @@ class StreamEditStore {
 
       if(this.rootStore.settingsStore.useContentGroup) {
         yield this._WriteQueryFields({libraryId, objectId, writeToken, assetId, date, titleId});
-        if(assetId !== undefined) { updateValue["assetId"] = assetId || undefined; }
-        if(date !== undefined) { updateValue["date"] = date || undefined; }
-        if(titleId !== undefined) { updateValue["titleId"] = titleId || undefined; }
+        Object.entries({assetId, date, titleId}).forEach(([field, value]) => {
+          if(value !== undefined) { updateValue[field] = value || undefined; }
+        });
       }
 
       let response: FinalizeContentObjectResponse;

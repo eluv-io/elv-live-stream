@@ -22,7 +22,7 @@ import {useParams} from "react-router-dom";
 import SectionTitle from "@/components/section-title/SectionTitle.jsx";
 import DisabledTooltipWrapper from "@/components/disabled-tooltip-wrapper/DisabledTooltipWrapper.jsx";
 import StreamQueryFields from "@/components/stream-query-fields/StreamQueryFields.jsx";
-import {FABRIC_NODE_REGIONS, STATUS_MAP} from "@/utils/constants.ts";
+import {FABRIC_NODE_REGIONS, LIVE_STREAM_QUERY_FIELDS, STATUS_MAP} from "@/utils/constants.ts";
 import {StreamIsActive} from "@/utils/stream/stream.ts";
 import {IconInfoCircle} from "@tabler/icons-react";
 
@@ -140,7 +140,7 @@ const GeneralPanel = observer(({slug, status, active, checkVersion, Refresh}) =>
 
     // Query fields are only written when edited (undefined leaves them as is)
     const queryFields = Object.fromEntries(
-      ["assetId", "date", "titleId"].map(field => [field, form.isDirty(field) ? (values[field] || "").trim() : undefined])
+      Object.keys(LIVE_STREAM_QUERY_FIELDS).map(field => [field, form.isDirty(field) ? (values[field] || "").trim() : undefined])
     );
 
     await streamEditStore.SaveGeneralConfig({

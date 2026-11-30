@@ -2,6 +2,7 @@
 import {FormatDateFilter} from "@/utils/helpers";
 import {LIVE_STREAM_QUERY_FIELDS, STATUS_MAP, type StreamStatus} from "@/utils/constants";
 import {FabricUserTag, MergedStreamTags} from "@/stores/lib/fabricTags";
+import {QueryFieldValue, StreamFieldsFromQueryFields} from "@/stores/lib/streamIndex";
 import {DeriveSourceAndPackaging, StreamMetadata} from "@/utils/stream/stream";
 import type {StreamInfo} from "@/stores/TenantStore";
 
@@ -89,12 +90,6 @@ export const LocalStateFromMeta = (meta: Record<string, any> | undefined): Local
   return edgeWriteToken ? {edgeWriteToken} : {state: STATUS_MAP.INACTIVE};
 };
 
-/** Single value of a query field (first entry for arrays); undefined if empty. */
-export const QueryFieldValue = (fields: Record<string, unknown> | undefined, key: string): string | undefined => {
-  const value = Array.isArray(fields?.[key]) ? (fields?.[key] as unknown[])[0] : fields?.[key];
-  return value == null || value === "" ? undefined : String(value);
-};
-
 /** Streams-list fields from a metadata subtree (per-object fetch or the tenant query's `meta`). */
 export const StreamListDataFromMeta = (meta: Record<string, any> | undefined): StreamListData => {
   const url = meta?.live_recording_config?.url;
@@ -144,9 +139,6 @@ export const StreamInfoFromMeta = (meta: Record<string, any>): Partial<StreamInf
 /** StreamInfo from a tenant query version: query fields win for date/title/asset; tags merge metadata + fabric tags. */
 export const StreamInfoFromTenantVersion = (version: TenantContentVersion): Partial<StreamInfo> => {
   const name = QueryFieldValue(version.query_fields, "name");
-  const date = QueryFieldValue(version.query_fields, LIVE_STREAM_QUERY_FIELDS.date);
-  const titleId = QueryFieldValue(version.query_fields, LIVE_STREAM_QUERY_FIELDS.titleId);
-  const assetId = QueryFieldValue(version.query_fields, LIVE_STREAM_QUERY_FIELDS.assetId);
 
   const info: Partial<StreamInfo> = {
     versionHash: version.hash,
@@ -159,9 +151,7 @@ export const StreamInfoFromTenantVersion = (version: TenantContentVersion): Part
     if(info.title == null) { info.title = name; }
   }
 
-  if(date != null) { info.date = date; }
-  if(titleId != null) { info.titleId = titleId; }
-  if(assetId != null) { info.assetId = assetId; }
+  Object.assign(info, StreamFieldsFromQueryFields(version.query_fields));
 
   const tags = MergedStreamTags({metaTags: info.tags, fabricTags: version.tags});
   if(tags.length) { info.tags = tags; } else { delete info.tags; }

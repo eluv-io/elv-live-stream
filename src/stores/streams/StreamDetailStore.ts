@@ -1,9 +1,9 @@
 // Per-stream detail reads for the stream details page (summary, general, recording, playout, probe) and playout URL building.
 import {makeAutoObservable} from "mobx";
 import {DeepEqual, slugify} from "@/utils/helpers";
-import {LIVE_STREAM_QUERY_FIELDS, RECORDING_BITRATE_OPTIONS} from "@/utils/constants";
+import {RECORDING_BITRATE_OPTIONS} from "@/utils/constants";
 import {MergedStreamTags} from "@/stores/lib/fabricTags";
-import {QueryFieldValue} from "@/stores/lib/tenantContent";
+import {FetchFabricTags, FetchIndexData, StreamFieldsFromQueryFields, type StreamQueryFields} from "@/stores/lib/streamIndex";
 import {
   AlternateTranscode,
   DeriveSourceAndPackaging,
@@ -78,11 +78,8 @@ type GeneralConfigData = Pick<StreamMetadata,
   titleId?: string;
 };
 
-export interface ContentGroupFields {
+export interface ContentGroupFields extends StreamQueryFields {
   fabricTags?: string[];
-  assetId?: string;
-  date?: string;
-  titleId?: string;
 }
 
 export interface OutputUrlRow {
@@ -126,17 +123,9 @@ class StreamDetailStore {
   *FetchContentGroupFields({objectId}: {objectId: string}): Generator<any, ContentGroupFields> {
     if(!this.rootStore.settingsStore.useContentGroup) { return {}; }
 
-    const [fabricTags, queryFields] = yield Promise.all([
-      this.client.ContentObjectTags({objectId}).catch(() => []),
-      this.client.ContentObjectQueryFields({objectId}).catch(() => ({}))
-    ]);
+    const {fabricTags, queryFields} = yield FetchIndexData(this.client, objectId);
 
-    return {
-      fabricTags: Array.isArray(fabricTags) ? fabricTags : [],
-      assetId: QueryFieldValue(queryFields, LIVE_STREAM_QUERY_FIELDS.assetId),
-      date: QueryFieldValue(queryFields, LIVE_STREAM_QUERY_FIELDS.date),
-      titleId: QueryFieldValue(queryFields, LIVE_STREAM_QUERY_FIELDS.titleId)
-    };
+    return {fabricTags, ...StreamFieldsFromQueryFields(queryFields)};
   }
 
   *LoadSummaryData({objectId, libraryId, slug}: {objectId: string, libraryId: string, slug: string}): Generator<any, SummaryData | Record<string, never>> {
@@ -780,7 +769,7 @@ class StreamDetailStore {
         ]
       });
 
-      const {fabricTags} = yield this.FetchContentGroupFields({objectId});
+      const fabricTags = this.rootStore.settingsStore.useContentGroup ? yield FetchFabricTags(this.client, objectId) : [];
 
       this.rootStore.streamStatusStore.SetStream({
         key: slug,
