@@ -9,7 +9,10 @@ vi.mock("mobx", async () => ({
 vi.mock("@/stores", () => ({}));
 vi.mock("@/utils/constants", () => ({
   STATUS_MAP: {},
-  DETAILS_TABS: []
+  DETAILS_TABS: [],
+  LIVE_STREAM_BASE_TAG: "elv:media:live_stream",
+  LIVE_STREAM_USER_TAG_PREFIX: "elv:media:live_stream:tag:",
+  LIVE_STREAM_QUERY_FIELDS: {assetId: "asset_id", date: "date", titleId: "title_id"}
 }));
 
 import StreamEditStore, {UpdatePlayoutConfigParams} from "@/stores/streams/StreamEditStore";
@@ -1135,6 +1138,14 @@ describe("ConfigureStream", () => {
     expect(mockSettingsStore.SaveStreamLink).toHaveBeenCalledWith({objectId: "iq__obj", slug: "my-stream"});
   });
 
+  it("skips the site link on the content-group path", async () => {
+    const {store, mockSettingsStore} = makeConfigureStreamStore();
+    // makeAutoObservable copies the plain mock rootStore, so set the flag on the store's copy
+    store.rootStore.settingsStore.useContentGroup = true;
+    await store.ConfigureStream({objectId: "iq__obj", slug: "my-stream"});
+    expect(mockSettingsStore.SaveStreamLink).not.toHaveBeenCalled();
+  });
+
   it("calls CheckStatus and LoadStreamMetadata after finalizing", async () => {
     const {store, mockStreamStatusStore, mockStreamDetailStore} = makeConfigureStreamStore();
     await store.ConfigureStream({objectId: "iq__obj", slug: "s"});
@@ -2027,5 +2038,91 @@ describe("SavePlayoutConfig", () => {
     expect(mockStreamStatusStore.SetStream).toHaveBeenCalledWith(
       expect.objectContaining({key: "my-stream", value: {status: "stopped"}})
     );
+  });
+});
+
+describe("Content-group tags and query fields", () => {
+  const makeGroupStore = ({useContentGroup = true} = {}) => {
+    const mockClient = {
+      ContentObjectLibraryId: vi.fn().mockResolvedValue("ilib123"),
+      EditContentObject: vi.fn().mockResolvedValue({writeToken: "wt"}),
+      FinalizeContentObject: vi.fn().mockResolvedValue(undefined),
+      ReplaceMetadata: vi.fn().mockResolvedValue(undefined),
+      MergeMetadata: vi.fn().mockResolvedValue(undefined),
+      ContentObjectTags: vi.fn().mockResolvedValue(["elv:media:live_stream", "other", "elv:media:live_stream:tag:old"]),
+      SetContentObjectTags: vi.fn().mockResolvedValue(undefined),
+      ContentObjectQueryFields: vi.fn().mockResolvedValue({asset_id: "A0", date: "2026-01-01", name: "n"}),
+      SetContentObjectQueryFields: vi.fn().mockResolvedValue(undefined),
+      StreamCreate: vi.fn().mockResolvedValue({objectId: "iq__new"})
+    };
+    const rootStore = {
+      client: mockClient,
+      tenantStore: {siteId: "iq__site", accessGroups: {}},
+      settingsStore: {useContentGroup},
+      streamStatusStore: {SetStream: vi.fn(), CheckStatus: vi.fn().mockResolvedValue({state: "inactive"}), streams: {}},
+      streamDetailStore: {LoadStreamMetadata: vi.fn().mockResolvedValue({})},
+      streamListStore: {SetStreamTags: vi.fn(), CacheCreatedStream: vi.fn()}
+    };
+    const store = new StreamEditStore(rootStore) as any;
+    return {store, mockClient};
+  };
+
+  it("creates content-group streams with groups, base + user tags and query fields, without a site link", async () => {
+    const {store, mockClient} = makeGroupStore();
+    await store.InitLiveStreamObject({name: "S", libraryId: "ilib1", tags: ["vip"], assetId: "A1", date: "2026-11-23", titleId: ""});
+
+    const {options} = mockClient.StreamCreate.mock.calls[0][0];
+    expect(options).toMatchObject({
+      groups: ["iq__site"],
+      linkToSite: false,
+      tags: ["elv:media:live_stream", "elv:media:live_stream:tag:vip"],
+      queryFields: {asset_id: "A1", date: "2026-11-23"}
+    });
+  });
+
+  it("creates legacy streams with a site link and no index data", async () => {
+    const {store, mockClient} = makeGroupStore({useContentGroup: false});
+    await store.InitLiveStreamObject({name: "S", libraryId: "ilib1"});
+
+    const {options} = mockClient.StreamCreate.mock.calls[0][0];
+    expect(options).toMatchObject({linkToSite: true, groups: undefined, tags: undefined, queryFields: undefined});
+  });
+
+  it("saves tags as fabric tags (keeping non-app tags) and clears metadata tags", async () => {
+    const {store, mockClient} = makeGroupStore();
+    await store.SaveStreamTags({objectId: "iq__1", slug: "s", tags: ["vip"]});
+
+    expect(mockClient.SetContentObjectTags).toHaveBeenCalledWith({
+      libraryId: "ilib123",
+      writeToken: "wt",
+      tags: ["elv:media:live_stream", "other", "elv:media:live_stream:tag:vip"]
+    });
+    expect(mockClient.ReplaceMetadata).toHaveBeenCalledWith(expect.objectContaining({metadataSubtree: "public/asset_metadata/tags", metadata: []}));
+  });
+
+  it("saves tags to metadata only on the legacy path", async () => {
+    const {store, mockClient} = makeGroupStore({useContentGroup: false});
+    await store.SaveStreamTags({objectId: "iq__1", slug: "s", tags: ["vip"]});
+
+    expect(mockClient.SetContentObjectTags).not.toHaveBeenCalled();
+    expect(mockClient.ReplaceMetadata).toHaveBeenCalledWith(expect.objectContaining({metadataSubtree: "public/asset_metadata/tags", metadata: ["vip"]}));
+  });
+
+  it("merges edited query fields, removing cleared ones and leaving untouched ones", async () => {
+    const {store, mockClient} = makeGroupStore();
+    await store.SaveDetailMetadata({objectId: "iq__1", writeToken: "wt", finalize: false, slug: "s", tags: [], assetId: "", titleId: "T9"});
+
+    expect(mockClient.SetContentObjectQueryFields).toHaveBeenCalledWith({
+      libraryId: "ilib123",
+      writeToken: "wt",
+      queryFields: {date: "2026-01-01", name: "n", title_id: "T9"}
+    });
+  });
+
+  it("skips the query-field write when nothing was edited", async () => {
+    const {store, mockClient} = makeGroupStore();
+    await store.SaveDetailMetadata({objectId: "iq__1", writeToken: "wt", finalize: false, slug: "s", tags: []});
+
+    expect(mockClient.SetContentObjectQueryFields).not.toHaveBeenCalled();
   });
 });

@@ -130,6 +130,7 @@ module.exports = [
   "pointerup",
   "popups",
   "pos",
+  "qf",
   "qfab",
   "qhash",
   "qlhash",

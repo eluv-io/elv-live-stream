@@ -23,6 +23,7 @@ import styles from "./Create.module.css";
 import {ValidateTextField} from "@/utils/validators.ts";
 import SectionTitle from "@/components/section-title/SectionTitle.jsx";
 import StreamUrlSelector from "@/pages/create/stream-url-selector/StreamUrlSelector.jsx";
+import StreamQueryFields from "@/components/stream-query-fields/StreamQueryFields.jsx";
 
 const PermissionSelector = observer(({form}) => {
   const permissionLevels = rootStore.client.permissionLevels;
@@ -103,6 +104,7 @@ const Create = observer(() => {
     mode: "uncontrolled",
     initialValues: {
       accessGroup: "",
+      assetId: "",
       customUrl: "", // Controlled by local state
       description: "",
       displayTitle: "",
@@ -111,9 +113,11 @@ const Create = observer(() => {
       permission: "editable",
       encryption: ["hls-clear", "dash-clear"],
       configProfile: "",
+      date: null,
       node: "",
       protocol: "mpegts", // Controlled by local state
       retention: "86400",
+      titleId: "",
       url: "" // Controlled by local state
     },
     validate: {
@@ -148,7 +152,10 @@ const Create = observer(() => {
     try {
       const {
         accessGroup,
+        assetId,
         configProfile,
+        date,
+        titleId,
         customUrl,
         description,
         displayTitle,
@@ -187,7 +194,8 @@ const Create = observer(() => {
         protocol,
         retention: retentionData,
         persistent,
-        url
+        url,
+        ...(settingsStore.useContentGroup ? {assetId: assetId.trim(), date: date || "", titleId: titleId.trim()} : {})
       });
 
       navigate(`/streams/${responseObjectId}`);
@@ -252,6 +260,7 @@ const Create = observer(() => {
           mb={29}
           {...form.getInputProps("description")}
         />
+        {settingsStore.useContentGroup && <StreamQueryFields form={form} mb={29} />}
         <SimpleGrid cols={2} spacing={150} mb={29}>
           <Select
             key={profilesData}

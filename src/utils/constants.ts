@@ -11,7 +11,8 @@ export const STATUS_MAP = {
   RUNNING: "running",
   STALLED: "stalled",
   DEGRADED: "degraded",
-  UNAVAILABLE: "unavailable"
+  UNAVAILABLE: "unavailable",
+  UNREACHABLE: "unreachable"
 } as const;
 
 export const DEFAULT_WATERMARK_TEXT = {
@@ -142,7 +143,8 @@ export const STATUS_TEXT = {
   running: "Running",
   stalled: "Stalled",
   terminating: "Terminating",
-  unavailable: "Unavailable"
+  unavailable: "Unavailable",
+  unreachable: "Unreachable"
 };
 
 export const CODEC_TEXT = {
@@ -209,8 +211,10 @@ export const RETENTION_TEXT: Record<string, string> = {
   2635200: "1 Month"
 };
 
-export const LIVE_STREAM_DATE_TAG_KEY = "elv:date";
-export const LIVE_STREAM_DATE_TAG_PREFIX = "elv:date:";
+// Content-group streams: fabric tags and query fields
+export const LIVE_STREAM_BASE_TAG = "elv:media:live_stream";
+export const LIVE_STREAM_USER_TAG_PREFIX = "elv:media:live_stream:tag:";
+export const LIVE_STREAM_QUERY_FIELDS = {assetId: "asset_id", date: "date", titleId: "title_id"} as const;
 
 export const FABRIC_NODE_REGIONS = [
   {value: "na-east-north", label: "NA Northeast"},

@@ -2,6 +2,8 @@
 import {makeAutoObservable} from "mobx";
 import {DeepEqual, slugify} from "@/utils/helpers";
 import {RECORDING_BITRATE_OPTIONS} from "@/utils/constants";
+import {MergedStreamTags} from "@/stores/lib/fabricTags";
+import {FetchFabricTags, FetchIndexData, StreamFieldsFromQueryFields, type StreamQueryFields} from "@/stores/lib/streamIndex";
 import {
   AlternateTranscode,
   DeriveSourceAndPackaging,
@@ -71,7 +73,14 @@ type GeneralConfigData = Pick<StreamMetadata,
   geo: string;
   permission: PermissionLevel;
   accessGroup: any;
+  assetId?: string;
+  date?: string;
+  titleId?: string;
 };
+
+export interface ContentGroupFields extends StreamQueryFields {
+  fabricTags?: string[];
+}
 
 export interface OutputUrlRow {
   label: string;
@@ -108,6 +117,15 @@ class StreamDetailStore {
 
   get client() {
     return this.rootStore.client;
+  }
+
+  /** Fabric tags and asset_id/date/title_id query fields; empty on the legacy path. */
+  *FetchContentGroupFields({objectId}: {objectId: string}): Generator<any, ContentGroupFields> {
+    if(!this.rootStore.settingsStore.useContentGroup) { return {}; }
+
+    const {fabricTags, queryFields} = yield FetchIndexData(this.client, objectId);
+
+    return {fabricTags, ...StreamFieldsFromQueryFields(queryFields)};
   }
 
   *LoadSummaryData({objectId, libraryId, slug}: {objectId: string, libraryId: string, slug: string}): Generator<any, SummaryData | Record<string, never>> {
@@ -169,7 +187,7 @@ class StreamDetailStore {
         libraryId = yield this.client.ContentObjectLibraryId({objectId});
       }
 
-      const [generalMeta, liveRecordingConfigMeta, liveRecordingOriginUrl, permission, accessGroup] = yield Promise.all([
+      const [generalMeta, liveRecordingConfigMeta, liveRecordingOriginUrl, permission, accessGroup, groupFields] = yield Promise.all([
         this.client.ContentObjectMetadata({
           libraryId,
           objectId,
@@ -188,14 +206,18 @@ class StreamDetailStore {
           metadataSubtree: "live_recording/recording_config/recording_params/origin_url"
         }),
         this.rootStore.tenantStore.LoadPermission({libraryId, objectId}),
-        this.rootStore.tenantStore.LoadAccessGroupPermissions({objectId})
+        this.rootStore.tenantStore.LoadAccessGroupPermissions({objectId}),
+        this.FetchContentGroupFields({objectId})
       ]);
 
       const generalConfigData = {
         title: generalMeta?.name,
         description: generalMeta?.description,
         display_title: generalMeta?.asset_metadata?.display_title,
-        tags: generalMeta?.asset_metadata?.tags ?? [],
+        tags: MergedStreamTags({metaTags: generalMeta?.asset_metadata?.tags, fabricTags: groupFields.fabricTags}),
+        assetId: groupFields.assetId,
+        date: groupFields.date,
+        titleId: groupFields.titleId,
         originUrl: liveRecordingConfigMeta?.url ?? liveRecordingOriginUrl,
         referenceUrl: liveRecordingConfigMeta?.reference_url,
         ingressNodeId: liveRecordingConfigMeta?.ingress_node_id ?? "",
@@ -747,13 +769,15 @@ class StreamDetailStore {
         ]
       });
 
+      const fabricTags = this.rootStore.settingsStore.useContentGroup ? yield FetchFabricTags(this.client, objectId) : [];
+
       this.rootStore.streamStatusStore.SetStream({
         key: slug,
         value: {
           title: streamMeta?.name,
           description: streamMeta.description,
           display_title: streamMeta.asset_metadata?.display_title,
-          tags: streamMeta.asset_metadata?.tags ?? [],
+          tags: MergedStreamTags({metaTags: streamMeta.asset_metadata?.tags, fabricTags}),
           originUrl: urlMeta?.live_recording?.recording_config?.recording_params?.origin_url || urlMeta?.live_recording_config?.url
         }
       });

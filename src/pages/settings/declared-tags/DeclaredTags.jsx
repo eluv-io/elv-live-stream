@@ -9,6 +9,8 @@ import {IconPencil, IconTrash} from "@tabler/icons-react";
 import {DataTable} from "mantine-datatable";
 import sharedStyles from "@/assets/shared.module.css";
 import {settingsStore} from "@/stores/index.ts";
+// Future release: Migrate Stream Tags
+// import {streamEditStore} from "@/stores/index.ts";
 
 const DeclaredTags = observer(() => {
   const [pendingDeleteTag, setPendingDeleteTag] = useState(null);
@@ -17,6 +19,9 @@ const DeclaredTags = observer(() => {
   const [showModal, setShowModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Future release: Migrate Stream Tags
+  // const [showMigrateModal, setShowMigrateModal] = useState(false);
+  // const migration = streamEditStore.tagMigration;
 
   useEffect(() => {
     settingsStore.LoadDeclaredTags();
@@ -63,6 +68,19 @@ const DeclaredTags = observer(() => {
             >
               Refresh
             </Button>
+            {/* Future release: Migrate Stream Tags
+            {
+              settingsStore.useContentGroup &&
+              <Button
+                variant="outline"
+                onClick={() => setShowMigrateModal(true)}
+                loading={!!migration}
+                disabled={saving}
+              >
+                Migrate Stream Tags
+              </Button>
+            }
+            */}
           </Group>
         </Group>
       </Box>
@@ -142,6 +160,24 @@ const DeclaredTags = observer(() => {
           });
         }}
       />
+      {/* Future release: Migrate Stream Tags
+      <ConfirmModal
+        title="Migrate Stream Tags"
+        message="Move every stream's metadata tags into fabric tags so tag filters run on the server. Streams already migrated are skipped."
+        confirmText="Migrate"
+        loadingText={migration ? `Migrating ${migration.done + migration.failed} of ${migration.total} streams...` : undefined}
+        show={showMigrateModal}
+        CloseCallback={() => setShowMigrateModal(false)}
+        ConfirmCallback={async() => {
+          const {total, done, failed} = await streamEditStore.MigrateStreamTags();
+          notifications.show({
+            title: "Stream tags migrated",
+            color: failed ? "red" : undefined,
+            message: total === 0 ? "No streams needed migration" : `${done} of ${total} streams migrated${failed ? `, ${failed} failed` : ""}`
+          });
+        }}
+      />
+      */}
       <TagModal
         opened={editTag !== null}
         tag={editTag}
