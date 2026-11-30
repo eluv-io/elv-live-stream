@@ -8,7 +8,9 @@ import TagModal from "@/pages/settings/declared-tags/TagModal.jsx";
 import {IconPencil, IconTrash} from "@tabler/icons-react";
 import {DataTable} from "mantine-datatable";
 import sharedStyles from "@/assets/shared.module.css";
-import {settingsStore, streamEditStore} from "@/stores/index.ts";
+import {settingsStore} from "@/stores/index.ts";
+// Future release: Migrate Stream Tags
+// import {streamEditStore} from "@/stores/index.ts";
 
 const DeclaredTags = observer(() => {
   const [pendingDeleteTag, setPendingDeleteTag] = useState(null);
@@ -17,8 +19,9 @@ const DeclaredTags = observer(() => {
   const [showModal, setShowModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [showMigrateModal, setShowMigrateModal] = useState(false);
-  const migration = streamEditStore.tagMigration;
+  // Future release: Migrate Stream Tags
+  // const [showMigrateModal, setShowMigrateModal] = useState(false);
+  // const migration = streamEditStore.tagMigration;
 
   useEffect(() => {
     settingsStore.LoadDeclaredTags();
@@ -65,6 +68,7 @@ const DeclaredTags = observer(() => {
             >
               Refresh
             </Button>
+            {/* Future release: Migrate Stream Tags
             {
               settingsStore.useContentGroup &&
               <Button
@@ -76,6 +80,7 @@ const DeclaredTags = observer(() => {
                 Migrate Stream Tags
               </Button>
             }
+            */}
           </Group>
         </Group>
       </Box>
@@ -155,6 +160,7 @@ const DeclaredTags = observer(() => {
           });
         }}
       />
+      {/* Future release: Migrate Stream Tags
       <ConfirmModal
         title="Migrate Stream Tags"
         message="Move every stream's metadata tags into fabric tags so tag filters run on the server. Streams already migrated are skipped."
@@ -171,6 +177,7 @@ const DeclaredTags = observer(() => {
           });
         }}
       />
+      */}
       <TagModal
         opened={editTag !== null}
         tag={editTag}
