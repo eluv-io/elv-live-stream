@@ -20,9 +20,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # Node 24 ships npm 11, which wrote package-lock.json; npm 10 rejects it.
           node-version: 24
           cache: npm
+
+      # Match the npm that wrote package-lock.json; other npm versions disagree on its optional deps.
+      - run: npm install -g npm@11.6.2
 
       # dash.js fork is pinned via git+ssh; runners have no SSH key.
       - run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
