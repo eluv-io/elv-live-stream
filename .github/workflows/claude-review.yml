@@ -42,6 +42,25 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Built-in token instead of the Claude GitHub App (not installed in this org).
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
-          plugins: "code-review@claude-code-plugins"
-          prompt: "/code-review:code-review ${{ github.repository }}/pull/${{ env.PR_NUMBER }}"
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ env.PR_NUMBER }}
+
+            Review this pull request. Always review it, however small; never skip.
+            Get the diff with `gh pr diff ${{ env.PR_NUMBER }}` and read surrounding code as needed.
+            Stack: React 18, MobX 6 (strict actions, async store methods use flow()),
+            Mantine, Vite, Vitest. Fabric calls go through @eluvio/elv-client-js.
+
+            - Report only real problems: bugs, async races or missing awaits, MobX/React
+              mistakes, wrong SDK usage, security issues, missing error handling at SDK
+              boundaries. No style nits the linter covers, no praise.
+            - If this is a re-review, read existing comments (`gh pr view ${{ env.PR_NUMBER }} --comments`);
+              don't repeat findings already raised, and note which earlier ones are now fixed.
+            - Post each finding as an inline comment on the relevant line.
+            - ALWAYS finish with exactly one top-level `gh pr comment ${{ env.PR_NUMBER }}` that
+              starts with "**Claude review:**" and either lists the findings in one line each
+              or says "No significant issues found." This comment is required even when
+              there is nothing to report.
+          claude_args: |
+            --model claude-sonnet-5-5
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Read,Glob,Grep,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
