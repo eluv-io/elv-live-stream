@@ -1,0 +1,85 @@
+name: Release Notes
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+"
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find previous tag
+        id: tags
+        run: |
+          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || git rev-list --max-parents=0 HEAD)
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Write release notes for the Livestream Manager, tag `${{ github.ref_name }}`,
+            covering every change in `${{ steps.tags.outputs.prev }}..${{ github.ref_name }}`.
+
+            ## Gathering
+            - Read commits (`git log`) and the diff (`git diff --stat`, then `git diff`/`git show`
+              where needed) to understand what actually changed.
+            - Commit messages often reference PRs (`#123`); read them with `gh pr view` for intent.
+            - Group work into: New Features, Improvements & Enhancements, Bug Fixes,
+              Dependency Updates. Omit empty sections.
+
+            ## Format
+            Write the result, and nothing else, to `tmp/RELEASE_NOTES.md`, using this layout:
+
+            ### Livestream Manager - Release Version <version without leading "v">
+            **Release Date:** <today, YYYY-MM-DD>
+            **Development:** <commit author names>  |  **Design:** TBD  |  **Quality:** TBD
+
+            #### 1. Executive Summary
+            One paragraph on the operational and architectural impact of the release: what
+            workflows it simplifies, what complexity it removes, what it enables at scale.
+
+            #### 2. New Features
+            Group by epic, each as `##### <Epic Name>` with a 1–2 sentence summary, then bullets:
+            - **<Feature Name>:** specific description of what was added, naming the UI elements,
+              store/SDK capabilities, or workflows involved.
+
+            #### 3. Improvements & Enhancements
+            - **<Name>:** specific description.
+
+            #### 4. Bug Fixes
+            - **<Name>:** what was broken and what now happens.
+
+            #### 5. Dependency Updates
+            - Package, from → to, and why it matters if notable.
+
+            ## Rules
+            - Be specific. Never write "updated code" or "fixed files"; say what changed for the
+              operator (e.g. "Stream list now sorts ties by event time, then title").
+            - Every claim must be backed by the commits/diff. Don't invent features or metrics.
+            - Audience: broadcast engineers and OTT operators. Authoritative, precise,
+              enterprise tone; use exact industry terms (SRT/RTMP ingest, failover, DRM, ABR
+              ladder, live-to-VOD).
+            - No hype or filler ("revolutionary", "synergy", "game-changing"), no blockchain/crypto
+              wording, no casual slang.
+          claude_args: |
+            --model claude-sonnet-5-5
+            --allowedTools "Read,Write,Glob,Grep,Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr list:*)"
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -s tmp/RELEASE_NOTES.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file tmp/RELEASE_NOTES.md
