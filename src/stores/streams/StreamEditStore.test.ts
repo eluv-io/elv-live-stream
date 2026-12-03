@@ -803,6 +803,9 @@ describe("ApplyStreamProfile — re-applying a profile with updated ladder specs
       ReplaceMetadata: vi.fn().mockImplementation(async ({objectId, metadataSubtree, metadata}) => {
         if(objectId !== "site123") { setPath(meta, metadataSubtree, clone(metadata)); }
       }),
+      DeleteMetadata: vi.fn().mockImplementation(async ({objectId, metadataSubtree}) => {
+        if(objectId !== "site123") { setPath(meta, metadataSubtree, undefined); }
+      }),
       StreamSiteSettings: vi.fn().mockResolvedValue({siteObjectId: "site123", siteLibraryId: "ilib-site"}),
       StreamAssignProfile: vi.fn().mockResolvedValue(undefined),
       StreamUnassignProfile: vi.fn().mockResolvedValue(undefined),
