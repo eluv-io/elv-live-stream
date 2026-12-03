@@ -255,4 +255,25 @@ describe("StreamStatusStore active-set maintenance", () => {
     expect(store.activeStreamSlugs.has("a")).toBe(true);
     expect(store.activeStreamSlugs.has("gone")).toBe(false);
   });
+
+  it("appending a page doesn't stop the status pass already running over the first page", async () => {
+    const streams = {
+      a: {slug: "a", objectId: "iq__a", libraryId: "l"},
+      b: {slug: "b", objectId: "iq__b", libraryId: "l"}
+    };
+    const {store, mockClient} = makeStore({streams, useContentGroup: false});
+    let releaseFirstRead: () => void = () => {};
+    mockClient.ContentObjectMetadata
+      .mockImplementationOnce(() => new Promise(res => { releaseFirstRead = () => res(streamMeta({token: ""})); }))
+      .mockImplementation(() => Promise.resolve(streamMeta({token: ""})));
+
+    const pass = store.LoadAllStreamsStatus(true);
+    await Promise.resolve();
+    store._ReplaceStreams({streams: {...store.streams, c: {slug: "c", objectId: "iq__c", libraryId: "l"}}, append: true});
+    releaseFirstRead();
+    await pass;
+
+    expect(store.streams.a.status).toBe(STATUS_MAP.INACTIVE);
+    expect(store.streams.b.status).toBe(STATUS_MAP.INACTIVE);
+  });
 });
