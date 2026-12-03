@@ -1,6 +1,7 @@
 import {Flex, Select, SimpleGrid} from "@mantine/core";
 import {useState, useMemo} from "react";
 import {CODEC_TEXT} from "@/utils/constants.ts";
+import {ProbeResolution} from "@/utils/stream/stream.ts";
 import {AudioBitrateReadable, SampleRateReadable, VideoBitrateReadable} from "@/utils/formatters.ts";
 import SectionTitle from "@/components/section-title/SectionTitle.jsx";
 import DetailCard, {DetailCardBody, SubDetailCard} from "@/components/detail-card/DetailCard.jsx";
@@ -36,7 +37,7 @@ const KeyStatsSection = ({stream, status, loadingStatus}) => {
               {label: "Stream ID", value: stream?.videoStreamProbe?.stream_id},
               {label: "Bitrate", value: VideoBitrateReadable(stream?.videoStreamProbe?.bit_rate)},
               {label: "Frame Rate", value: stream?.videoStreamProbe?.frame_rate ? `${stream?.videoStreamProbe?.frame_rate} fps` : ""},
-              {label: "Resolution", value: stream?.videoStreamProbe ? `${stream?.videoStreamProbe?.width}x${stream?.videoStreamProbe?.height}p` : ""},
+              {label: "Resolution", value: ProbeResolution(stream?.videoStreamProbe)},
               {label: "Codec", value: stream?.videoStreamProbe?.codec_name ? CODEC_TEXT[stream?.videoStreamProbe?.codec_name] : ""}
             ]}
           />

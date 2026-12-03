@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {ParseLiveConfigData, StreamIsActive, DeriveSourceAndPackaging, StatusColor, LiveRecordingConfigProfile, LogEntries, LogSummary} from "@/utils/stream/stream";
+import {ParseLiveConfigData, StreamIsActive, DeriveSourceAndPackaging, StatusColor, LiveRecordingConfigProfile, LogEntries, LogSummary, ProbeResolution} from "@/utils/stream/stream";
 import {STATUS_MAP} from "@/utils/constants";
 
 describe("ParseLiveConfigData", () => {
@@ -311,5 +311,24 @@ describe("LogSummary", () => {
   it("truncates the latest entry and appends the remaining count", () => {
     const long = "x".repeat(100);
     expect(LogSummary([long, "older", "oldest"], 10)).toBe(`${"x".repeat(9)}… (+2 more)`);
+  });
+});
+
+describe("ProbeResolution", () => {
+  it("returns empty string without a probe", () => {
+    expect(ProbeResolution(undefined)).toBe("");
+  });
+
+  it("uses p for progressive", () => {
+    expect(ProbeResolution({width: 1920, height: 1080, field_order: "progressive"})).toBe("1920x1080p");
+  });
+
+  it.each(["tt", "bb", "tb", "bt"])("uses i for interlaced field order %s", fieldOrder => {
+    expect(ProbeResolution({width: 1920, height: 1080, field_order: fieldOrder})).toBe("1920x1080i");
+  });
+
+  it("falls back to p for missing or unknown field order", () => {
+    expect(ProbeResolution({width: 1280, height: 720})).toBe("1280x720p");
+    expect(ProbeResolution({width: 1280, height: 720, field_order: "unknown"})).toBe("1280x720p");
   });
 });
