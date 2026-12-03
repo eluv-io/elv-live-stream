@@ -131,7 +131,7 @@ const EventTimestamp = (time?: string): number => {
 };
 
 /**
- * Streams-table comparator: the active column, then date (newest first), event time (earliest first),
+ * Sort function for the streams table: the active column, then date (newest first), event time (earliest first),
  * title, objectId. Without tie-breakers, ties (e.g. every row on a single-day view) fall back to server order.
  */
 export const SortStreams = ({sortStatus}: {sortStatus: {columnAccessor: string, direction: string}}) => {
