@@ -7,7 +7,7 @@ import {DatePicker} from "@mantine/dates";
 import DuplicateStreamModal from "@/pages/streams/modals/DuplicateStreamModal.jsx";
 import EditTagsModal from "@/pages/streams/modals/EditTagsModal.jsx";
 import {settingsStore, streamModalStore, streamStatusStore, streamGroupStore, streamListStore} from "@/stores/index.ts";
-import {DATE_RANGE_PRESET_OPTIONS, FormatDateFilter, FormatDateRangeLabel, ShiftDateRangePreset, SortTable} from "@/utils/helpers.ts";
+import {DATE_RANGE_PRESET_OPTIONS, FormatDateFilter, FormatDateRangeLabel, ShiftDateRangePreset, SortStreams} from "@/utils/helpers.ts";
 import {useDebouncedCallback} from "@mantine/hooks";
 import PageContainer from "@/components/page-container/PageContainer.jsx";
 import StreamsTable from "@/pages/streams/table/StreamsTable.jsx";
@@ -121,14 +121,14 @@ const Streams = observer(() => {
     }
   };
 
-  const records = streamListStore.filteredStreams.slice().sort(SortTable({sortStatus}));
+  const records = streamListStore.filteredStreams.slice().sort(SortStreams({sortStatus}));
   const allSelected = records.length > 0 && records.every(r => selectedRecords.some(s => s.slug === r.slug));
 
   // Stable position (objectId -> index) over the full, unfiltered sorted list, so a
   // group row stays put when a tag/text filter hides some of its members.
   const streamOrder = new Map(
     Object.values(streamStatusStore.streams || {})
-      .sort(SortTable({sortStatus}))
+      .sort(SortStreams({sortStatus}))
       .map((stream, index) => [stream.objectId, index])
   );
 

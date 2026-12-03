@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {CheckExpiration, GetDateRangePreset, GetOutputLocation, SanitizeUrl, ShiftDateRangePreset, SortTable, WithOutputLocation, slugify} from "@/utils/helpers";
+import {CheckExpiration, GetDateRangePreset, GetOutputLocation, SanitizeUrl, ShiftDateRangePreset, SortStreams, SortTable, WithOutputLocation, slugify} from "@/utils/helpers";
 
 describe("SortTable", () => {
   const asc = {columnAccessor: "name", direction: "asc"};
@@ -58,6 +58,43 @@ describe("SortTable", () => {
       AdditionalCondition: () => undefined
     });
     expect(sorter({name: "banana"}, {name: "apple"})).toBeGreaterThan(0);
+  });
+});
+
+describe("SortStreams", () => {
+  const ids = (rows: Record<string, any>[]) => rows.map(r => r.objectId);
+
+  it("breaks date ties by event time, then title, independent of input order", () => {
+    const rows = [
+      {objectId: "iq__c", date: "2026-12-02", eventTime: "2026-12-02T20:00:00Z", title: "Late"},
+      {objectId: "iq__b", date: "2026-12-02", eventTime: "2026-12-02T18:00:00Z", title: "Zed"},
+      {objectId: "iq__a", date: "2026-12-02", eventTime: "2026-12-02T18:00:00Z", title: "Alpha"},
+      {objectId: "iq__d", date: "2026-12-02", title: "No time"}
+    ];
+    const sorter = SortStreams({sortStatus: {columnAccessor: "date", direction: "desc"}});
+
+    expect(ids(rows.slice().sort(sorter))).toEqual(["iq__a", "iq__b", "iq__c", "iq__d"]);
+    expect(ids(rows.slice().reverse().sort(sorter))).toEqual(["iq__a", "iq__b", "iq__c", "iq__d"]);
+  });
+
+  it("lets the active column win before any tie-breaker", () => {
+    const rows = [
+      {objectId: "iq__1", date: "2026-12-03", title: "b"},
+      {objectId: "iq__2", date: "2026-12-02", title: "a"}
+    ];
+    const sorter = SortStreams({sortStatus: {columnAccessor: "title", direction: "asc"}});
+
+    expect(ids(rows.slice().sort(sorter))).toEqual(["iq__2", "iq__1"]);
+  });
+
+  it("orders newer dates first when the active column ties", () => {
+    const rows = [
+      {objectId: "iq__old", date: "2026-12-01", status: "running"},
+      {objectId: "iq__new", date: "2026-12-02", status: "running"}
+    ];
+    const sorter = SortStreams({sortStatus: {columnAccessor: "status", direction: "asc"}});
+
+    expect(ids(rows.slice().sort(sorter))).toEqual(["iq__new", "iq__old"]);
   });
 });
 
