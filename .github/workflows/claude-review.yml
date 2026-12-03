@@ -8,8 +8,13 @@ on:
   issue_comment:
     types: [created]
 
+# Concurrency is evaluated before the job `if`, so non-review comments get their
+# own group; otherwise any PR comment would cancel an in-flight review.
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: >-
+    ${{ (github.event_name == 'issue_comment' && !contains(github.event.comment.body, '@claude review'))
+      && format('claude-noop-{0}', github.run_id)
+      || format('claude-review-{0}', github.event.pull_request.number || github.event.issue.number) }}
   cancel-in-progress: true
 
 jobs:
@@ -32,6 +37,18 @@ jobs:
     env:
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
     steps:
+      # The comment event doesn't say where the PR's code lives; refuse fork PRs
+      # before their code is checked out next to the secrets.
+      - name: Reject fork PRs
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)" != "false" ]; then
+            echo "::error::Claude review doesn't run on PRs from forks."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           ref: refs/pull/${{ env.PR_NUMBER }}/head
