@@ -106,7 +106,7 @@ describe("CopyToVod", () => {
     });
 
     expect(mockClient.StreamCopyToVod).toHaveBeenCalledWith(expect.objectContaining({
-      recordingPeriod: -1,
+      recordingPeriod: "period-1",
       startTime: "2023-11-14T22:30:00.000Z",
       endTime: "2023-11-14T22:45:00.000Z"
     }));
@@ -136,7 +136,7 @@ describe("CopyToVod", () => {
     }));
   });
 
-  it("sends only the given bound for a single period, with recordingPeriod -1", async () => {
+  it("sends only the given bound for a single period, with its period id", async () => {
     const {store, mockClient} = makeCopyToVodStore();
     await store.CopyToVod({
       objectId: "iq__src",
@@ -146,9 +146,29 @@ describe("CopyToVod", () => {
     });
 
     expect(mockClient.StreamCopyToVod).toHaveBeenCalledWith(expect.objectContaining({
-      recordingPeriod: -1,
+      recordingPeriod: "period-1",
       startTime: "2023-11-14T22:30:00.000Z",
       endTime: undefined
+    }));
+  });
+
+  // Newest periods are empty restarts after the one selected; -1 would copy the newest (empty) one
+  it("copies the selected earlier period, not the latest, when the modal pre-fills startTime", async () => {
+    const {store, mockClient} = makeCopyToVodStore();
+    const startSec = Date.parse("2026-12-03T01:51:00.000Z") / 1000;
+    const endSec = Date.parse("2026-12-03T12:46:00.000Z") / 1000;
+    const earlierPeriod = [{id: 12, start_time_epoch_sec: startSec, end_time_epoch_sec: endSec}];
+
+    await store.CopyToVod({
+      objectId: "iq__src",
+      targetLibraryId: "tlib",
+      selectedPeriods: earlierPeriod,
+      startTime: "2026-12-03T01:51:00.000Z"
+    });
+
+    expect(mockClient.StreamCopyToVod).toHaveBeenCalledWith(expect.objectContaining({
+      recordingPeriod: 12,
+      startTime: "2026-12-03T01:51:00.000Z"
     }));
   });
 
@@ -195,7 +215,7 @@ describe("CopyToVod", () => {
     const {store, mockClient} = makeCopyToVodStore();
     await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: singlePeriod, title: "My Custom Title"});
     expect(mockClient.CreateContentObject).toHaveBeenCalledWith(
-      expect.objectContaining({options: {}})
+      expect.objectContaining({options: {createKMSConk: true}})
     );
     // title passed to StreamCopyToVod indirectly via copies metadata
     const replaceCall = mockClient.ReplaceMetadata.mock.calls.find(
@@ -227,16 +247,16 @@ describe("CopyToVod", () => {
     await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: singlePeriod, title: "T"});
     expect(mockClient.CreateContentObject).toHaveBeenCalledWith(
       expect.objectContaining({
-        options: {type: "hq__typehash", meta: {public: {name: "T"}}}
+        options: {type: "hq__typehash", meta: {public: {name: "T"}}, createKMSConk: true}
       })
     );
   });
 
-  it("passes empty options to CreateContentObject when titleContentType is falsy", async () => {
+  it("passes only createKMSConk to CreateContentObject when titleContentType is falsy", async () => {
     const {store, mockClient} = makeCopyToVodStore({titleContentType: null});
     await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: singlePeriod});
     expect(mockClient.CreateContentObject).toHaveBeenCalledWith(
-      expect.objectContaining({options: {}})
+      expect.objectContaining({options: {createKMSConk: true}})
     );
   });
 
