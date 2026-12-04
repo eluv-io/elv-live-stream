@@ -1,0 +1,12 @@
+.tile {
+  padding: 6px 16px;
+  border-radius: 4px;
+  border: 1px solid var(--mantine-color-elv-gray-1);
+  background-color: transparent;
+  min-width: 0;
+}
+
+.tileActive {
+  border-color: var(--mantine-color-elv-blue-0);
+  background-color: var(--mantine-color-elv-blue-0);
+}
