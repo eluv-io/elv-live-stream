@@ -218,6 +218,84 @@ describe("StreamListStore.filteredStreams", () => {
   });
 });
 
+describe("StreamListStore status filter", () => {
+  const streams = {
+    run: {slug: "run", objectId: "iq__run", title: "Alpha", status: "running"},
+    err: {slug: "err", objectId: "iq__err", title: "Alpha err", status: "running", errors: ["boom"]},
+    off: {slug: "off", objectId: "iq__off", title: "Beta", status: "stopped"},
+    stall: {slug: "stall", objectId: "iq__stall", title: "Gamma", status: "stalled"}
+  };
+
+  it("ORs the selected tiles on top of the text filter", () => {
+    const {store} = makeStore({streams});
+    store.SetStatusFilter(["running", "inactive"]);
+
+    expect(store.filteredStreams.map((s: any) => s.slug)).toEqual(["run", "err", "off"]);
+
+    store.SetTableFilter("alpha");
+    expect(store.filteredStreams.map((s: any) => s.slug)).toEqual(["run", "err"]);
+  });
+
+  it("matches everything when no tile is selected", () => {
+    const {store} = makeStore({streams});
+
+    expect(store.filteredStreams).toHaveLength(4);
+  });
+
+  it("counts tiles after the text filter but before the status filter", () => {
+    const {store} = makeStore({streams});
+    store.SetTableFilter("alpha");
+    store.SetStatusFilter(["error"]);
+
+    expect(store.statusTileCounts).toEqual({total: 2, running: 2, inactive: 0, warning: 0, error: 1, degraded: 0});
+  });
+
+  it("drops selected rows the new status selection hides", () => {
+    const {store} = makeStore({streams});
+    store.SetSelectedRecords([streams.run, streams.off]);
+    store.SetStatusFilter(["inactive"]);
+
+    expect(store.selectedRecords.map((s: any) => s.slug)).toEqual(["off"]);
+  });
+
+  it("shows tile skeletons until a stream has a status", () => {
+    const {store} = makeStore({streams: {a: {slug: "a", objectId: "iq__a"}}});
+    store.rootStore.streamStatusStore.loadingStatus = true;
+    store.streamsLoaded = false;
+    expect(store.statusTilesLoading).toBe(true);
+
+    store.streamsLoaded = true;
+    expect(store.statusTilesLoading).toBe(true);
+
+    store.rootStore.streamStatusStore.streams.a.status = "running";
+    expect(store.statusTilesLoading).toBe(false);
+  });
+});
+
+describe("StreamListStore.streamsTotal", () => {
+  it("uses the paged query's item count while more pages remain", async () => {
+    const tenantContent = vi.fn().mockResolvedValue({versions: [{id: "iq__1", hash: "hq__1"}], paging: {more: true, items: 1248}});
+    const {store} = makeStore({tenantContent, streams: {a: {slug: "a"}}});
+
+    await store.LoadTenantLiveStreamContent({siteId: "iq__site", paged: true});
+    store.streamsScope = "dated";
+
+    expect(store.tenantContentTotal).toBe(1248);
+    expect(store.streamsTotal).toBe(1248);
+  });
+
+  it("falls back to the loaded count when the query isn't paged", async () => {
+    const tenantContent = vi.fn().mockResolvedValue({versions: [{id: "iq__1", hash: "hq__1"}], paging: {more: false, items: 1248}});
+    const {store} = makeStore({tenantContent, streams: {a: {slug: "a"}, b: {slug: "b"}}});
+
+    await store.LoadTenantLiveStreamContent({siteId: "iq__site"});
+    store.streamsScope = "dated";
+
+    expect(store.tenantContentTotal).toBeNull();
+    expect(store.streamsTotal).toBe(2);
+  });
+});
+
 describe("StreamListStore tag terms", () => {
   const streams = {
     r: {slug: "r", objectId: "iq__r", title: "Radio One", tags: []},

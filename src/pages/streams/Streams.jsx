@@ -14,6 +14,8 @@ import StreamsTable from "@/pages/streams/table/StreamsTable.jsx";
 import Actions from "@/components/table/actions/Actions.jsx";
 import TagFilterRow from "@/components/table/tag-filter-row/TagFilterRow.jsx";
 import BatchActions from "@/components/table/batch-actions/BatchActions.jsx";
+import StatusSummaryBar from "@/components/table/status-summary-bar/StatusSummaryBar.jsx";
+import {STATUS_TILES} from "@/stores/lib/streamStatusTiles.ts";
 import {notifications} from "@mantine/notifications";
 import {IconArrowsMaximize, IconArrowsMinimize, IconChevronLeft, IconChevronRight, IconCopy, IconLabel, IconPlayerPlay, IconPlayerStop, IconRefresh, IconTrash} from "@tabler/icons-react";
 import {CalendarMonthIcon, EndIcon} from "@/assets/icons/index.js";
@@ -282,6 +284,13 @@ const Streams = observer(() => {
         tagFilter={streamListStore.activeTagFilter}
         onTagFilterChange={SetTagFilter}
       />
+      <StatusSummaryBar
+        tiles={STATUS_TILES}
+        counts={streamListStore.statusTileCounts}
+        selected={streamListStore.statusFilter}
+        onChange={streamListStore.SetStatusFilter}
+        loading={streamListStore.statusTilesLoading}
+      />
       <TagFilterRow
         tags={streamListStore.allTags}
         selectedTags={streamListStore.activeTagFilter}
@@ -303,6 +312,7 @@ const Streams = observer(() => {
         ClearSelection={() => setSelectedRecords([])}
         actions={batchActions}
         endActions={groupActions}
+        summary={streamListStore.streamsLoaded ? `Showing ${records.length.toLocaleString()} of ${streamListStore.streamsTotal.toLocaleString()} streams` : null}
       />
       <StreamsTable
         records={records}

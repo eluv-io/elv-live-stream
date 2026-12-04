@@ -5,6 +5,7 @@ import type RootStore from "@/stores/RootStore";
 import {LIVE_STREAM_QUERY_FIELDS} from "@/utils/constants";
 import {MergedStreamTags} from "@/stores/lib/fabricTags";
 import {FetchFabricTags} from "@/stores/lib/streamIndex";
+import {CountByTile, MatchesTiles, type StatusTileKey} from "@/stores/lib/streamStatusTiles";
 import type {StreamInfo} from "@/stores/TenantStore";
 import {
   NameTerm,
@@ -56,6 +57,8 @@ class StreamListStore {
   rootStore: RootStore;
   tableFilter = "";
   tableTagFilter: string[] = [];
+  // Not persisted: statuses change constantly.
+  statusFilter: StatusTileKey[] = [];
   // Streams-table selection and sort, held here so they survive page unmount.
   selectedRecords: StreamInfo[] = [];
   sortStatus: {columnAccessor: string, direction: "asc" | "desc"} = {columnAccessor: "date", direction: "desc"};
@@ -73,6 +76,8 @@ class StreamListStore {
   _allStreamsPromise: Promise<void> | null = null;
   // Paged tenant query state: has-more, fetch-in-flight, resume cursor, query params.
   tenantContentHasMore = false;
+  // `paging.items` of the paged query; null otherwise.
+  tenantContentTotal: number | null = null;
   loadingMoreTenantContent = false;
   _tenantContentPromise: Promise<void> | null = null;
   _tenantContentFilterKey: string | null = null;
@@ -182,7 +187,7 @@ class StreamListStore {
   }
 
   // Client-side text filtering, plus tag filtering on the legacy path (the content-group query applies tags server-side). Text matches title, id and tags.
-  get filteredStreams(): StreamInfo[] {
+  get streamsBeforeStatusFilter(): StreamInfo[] {
     const filter = this.tableFilter.toLowerCase().trim();
     const tagFilter = this.rootStore.settingsStore.useContentGroup ? [] : this.activeTagFilter;
     return Object.values(this.rootStore.streamStatusStore.streams || {}).filter(s => {
@@ -194,6 +199,27 @@ class StreamListStore {
         tagFilter.some(tag => this.StreamMatchesTag(s, tag));
       return matchesText && matchesTags;
     });
+  }
+
+  get filteredStreams(): StreamInfo[] {
+    return this.streamsBeforeStatusFilter.filter(s => MatchesTiles(s, this.statusFilter));
+  }
+
+  // Counted before the status filter so selecting a tile doesn't change its count.
+  get statusTileCounts() {
+    return CountByTile(this.streamsBeforeStatusFilter);
+  }
+
+  // Content-group streams have no status until the first status pass lands.
+  get statusTilesLoading(): boolean {
+    if(!this.streamsLoaded) { return true; }
+    const streams = Object.values(this.rootStore.streamStatusStore.streams || {});
+    return this.rootStore.streamStatusStore.loadingStatus && streams.length > 0 && !streams.some(s => s.status);
+  }
+
+  get streamsTotal(): number {
+    const loaded = Object.keys(this.rootStore.streamStatusStore.streams || {}).length;
+    return this.hasMoreStreams && this.tenantContentTotal !== null ? Math.max(this.tenantContentTotal, loaded) : loaded;
   }
 
   // Updates tags in both stream maps, without creating entries for streams outside the date scope
@@ -225,6 +251,12 @@ class StreamListStore {
 
   SetSelectedRecords = (records: StreamInfo[]) => {
     this.selectedRecords = records;
+  };
+
+  SetStatusFilter = (keys: StatusTileKey[]) => {
+    this.statusFilter = keys;
+    const visible = new Set(this.filteredStreams.map(s => s.slug));
+    this.selectedRecords = this.selectedRecords.filter(r => visible.has(r.slug));
   };
 
   SetSortStatus = (sortStatus: {columnAccessor: string, direction: "asc" | "desc"}) => {
@@ -528,6 +560,7 @@ class StreamListStore {
     // Reset the accumulated set and paging cursor for this fresh query.
     this._tenantContent = {};
     this.tenantContentHasMore = false;
+    this.tenantContentTotal = null;
     this._tenantContentCursor = 0;
     this._tenantContentQuery = {siteId, dateRange, terms: queryTerms};
     // Any "load more" still in flight from a prior query is now stale.
@@ -556,6 +589,9 @@ class StreamListStore {
         const next = NextTenantPageStart({paging, start: 0, received: versions.length, limit: TENANT_CONTENT_PAGE_SIZE});
         this._tenantContentCursor = next ?? 0;
         this.tenantContentHasMore = next !== null;
+        if(epoch === this._tenantContentEpoch) {
+          this.tenantContentTotal = typeof paging?.items === "number" ? paging.items : null;
+        }
       } else {
         versions = yield this._FetchAllTenantPages(TenantContentFilter(siteId, dateRange, queryTerms));
       }

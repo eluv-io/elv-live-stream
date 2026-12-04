@@ -13,6 +13,7 @@ const BatchActions = ({
   SelectAll,
   allSelected=false,
   selectAllDisabled=false,
+  summary,
   mb=20,
   ml=0
 }) => {
@@ -65,6 +66,10 @@ const BatchActions = ({
                 { ActionButton(action) }
               </Fragment>
             ))
+          }
+          {
+            summary ?
+              <Text ml="auto" fw={400} c="elv-gray.6" fz="0.875rem" textWrap="nowrap">{summary}</Text> : null
           }
         </Flex>
       </Box>

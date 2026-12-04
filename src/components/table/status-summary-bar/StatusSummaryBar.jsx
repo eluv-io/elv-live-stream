@@ -8,20 +8,16 @@ const Tile = ({label, count, active, loading, onClick}) => (
     aria-pressed={active}
   >
     <Flex justify="space-between" align="center" gap={8}>
-      <Text fz="0.875rem" c="elv-gray.7" truncate>{label}</Text>
+      <Text fz="0.875rem" fw={400} c="elv-gray.7" truncate="end">{label}</Text>
       {
         loading ?
           <Skeleton height={14} width={32} data-testid="tile-count-skeleton" /> :
-          <Text fz="0.875rem" fw={600} c="elv-gray.9">{(count ?? 0).toLocaleString()}</Text>
+          <Text fz="0.875rem" fw={600} c="elv-black.0">{(count ?? 0).toLocaleString()}</Text>
       }
     </Flex>
   </UnstyledButton>
 );
 
-/**
- * Total tile plus one toggle tile per entry in `tiles`. Total is active when nothing is selected and clears the selection.
- * Total's count is always shown; the other counts show skeletons while `loading`.
- */
 const StatusSummaryBar = ({
   tiles=[],
   counts={},

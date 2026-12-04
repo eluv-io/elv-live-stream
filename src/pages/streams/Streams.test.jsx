@@ -40,6 +40,10 @@ const { mockTenantStore, mockSettingsStore, mockStreamStatusStore, mockStreamLis
       activeTagFilter: [],
       declaredTagsOnServer: [],
       get filteredStreams() { return Object.values(mockStreamStatusStore.streams); },
+      statusTileCounts: {total: 1248, running: 721, inactive: 116, warning: 81, error: 41, degraded: 21},
+      statusTilesLoading: false,
+      streamsTotal: 1248,
+      SetStatusFilter: vi.fn(),
       get allTags() { return []; },
       TagOptions: () => [],
       datePreset: "day",
@@ -70,6 +74,7 @@ vi.mock("@/stores", async () => {
   const {extendObservable} = await import("mobx");
   extendObservable(mockStreamListStore, {
     selectedRecords: [],
+    statusFilter: [],
     sortStatus: {columnAccessor: "date", direction: "desc"}
   });
 
@@ -100,6 +105,24 @@ describe("Streams Dashboard Component", () => {
     mockStreamListStore.streamsLoaded = true;
     mockStreamListStore.tableFilter = "";
     mockStreamListStore.selectedRecords = [];
+    mockStreamListStore.statusFilter = [];
+  });
+
+  it("renders the status summary tiles and the showing count", () => {
+    renderWithProviders(<Streams />);
+
+    expect(screen.getByRole("button", {name: /Total Streams/})).toHaveTextContent("1,248");
+    expect(screen.getByRole("button", {name: /Running/})).toHaveTextContent("721");
+    expect(screen.getByText(`Showing ${Object.keys(mockStreamStatusStore.streams).length} of 1,248 streams`)).toBeInTheDocument();
+  });
+
+  it("updates the status filter when a tile is clicked", () => {
+    mockStreamListStore.statusFilter = ["running"];
+    renderWithProviders(<Streams />);
+
+    fireEvent.click(screen.getByRole("button", {name: /Error/}));
+
+    expect(mockStreamListStore.SetStatusFilter).toHaveBeenCalledWith(["running", "error"]);
   });
 
   it("should trigger LoadStreamList on mount if streams are not loaded", () => {
