@@ -125,6 +125,29 @@ export const SortTable = ({sortStatus, AdditionalCondition}: {sortStatus: {colum
   };
 };
 
+const EventTimestamp = (time?: string): number => {
+  const parsed = time ? new Date(time).getTime() : NaN;
+  return isNaN(parsed) ? Infinity : parsed;
+};
+
+/**
+ * Sort function for the streams table: the active column, then date (newest first), event time (earliest first),
+ * title, objectId. Without tie-breakers, ties (e.g. every row on a single-day view) fall back to server order.
+ */
+export const SortStreams = ({sortStatus}: {sortStatus: {columnAccessor: string, direction: string}}) => {
+  const ByColumn = SortTable({sortStatus});
+  const ByDate = SortTable({sortStatus: {columnAccessor: "date", direction: "desc"}});
+  const ByTitle = SortTable({sortStatus: {columnAccessor: "title", direction: "asc"}});
+  const ById = SortTable({sortStatus: {columnAccessor: "objectId", direction: "asc"}});
+
+  return (a: Record<string, any>, b: Record<string, any>) =>
+    ByColumn(a, b) ||
+    ByDate(a, b) ||
+    (EventTimestamp(a.eventTime) - EventTimestamp(b.eventTime) || 0) ||
+    ByTitle(a, b) ||
+    ById(a, b);
+};
+
 export const SanitizeUrl = ({url, removeQueryParams=[]}: {url?: string, removeQueryParams?: string[]}) : string => {
   if(!url) {
     return "";

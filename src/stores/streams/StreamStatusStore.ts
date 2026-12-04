@@ -65,10 +65,11 @@ class StreamStatusStore {
   };
 
   // Called only by StreamListStore.SetStreams (underscore = not for components), which also prunes list state.
-  _ReplaceStreams = ({streams}: {streams: StreamMap}) => {
+  // append=true (another page added) keeps in-flight passes running - the streams they cover are still listed.
+  _ReplaceStreams = ({streams, append=false}: {streams: StreamMap, append?: boolean}) => {
     this.streams = streams;
     // Stop any in-flight status/classify pass over the previous list.
-    this._streamListEpoch++;
+    if(!append) { this._streamListEpoch++; }
     // Drop active slugs for streams no longer listed.
     this.activeStreamSlugs.forEach(slug => {
       if(!this.streams[slug]) { this.activeStreamSlugs.delete(slug); }

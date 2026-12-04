@@ -90,11 +90,52 @@ describe("StreamListStore tenant-query", () => {
     const term = "tag:eq:elv:media:live_stream:tag:vip";
 
     await store.LoadTenantLiveStreamContent({siteId: "iq__site", terms: [term], paged: true});
-    expect(tenantContent).toHaveBeenLastCalledWith(expect.objectContaining({filter: ["group:eq:iq__site", term]}));
+    expect(tenantContent).toHaveBeenLastCalledWith(expect.objectContaining({filter: ["group:eq:iq__site", term], sortBy: "title_id"}));
     expect(store.tenantContentHasMore).toBe(true);
 
     await store.LoadMoreTenantLiveStreamContent();
-    expect(tenantContent).toHaveBeenLastCalledWith(expect.objectContaining({filter: ["group:eq:iq__site", term]}));
+    expect(tenantContent).toHaveBeenLastCalledWith(expect.objectContaining({filter: ["group:eq:iq__site", term], sortBy: "title_id"}));
+  });
+
+  it("keeps a load-more page fetched while the first page's status pass is still running", async () => {
+    const tenantContent = vi.fn()
+      .mockResolvedValueOnce({versions: [{id: "iq__1", hash: "hq__1"}], paging: {more: true}})
+      .mockResolvedValueOnce({versions: [{id: "iq__2", hash: "hq__2"}], paging: {more: false}});
+    const {store, mockClient} = makeStore({tenantContent});
+    (mockClient as any).utils = {DecodeVersionHash: (hash: string) => ({objectId: hash.replace("hq__", "iq__")})};
+    store.rootStore.settingsStore.useContentGroup = true;
+    store.rootStore.streamStatusStore.LoadAllStreamsStatus = vi.fn();
+
+    await store.LoadTenantLiveStreamContent({siteId: "iq__site", paged: true});
+    store.streamsLoaded = true;
+    store.streamsScope = "dated";
+    // LoadStreamList is still awaiting the first page's status pass.
+    store._loadingStreams = true;
+
+    await store.LoadMoreStreamList();
+
+    expect(Object.keys(store.rootStore.streamStatusStore.streams)).toContain("iq__2");
+    expect(store.rootStore.streamStatusStore.LoadAllStreamsStatus).toHaveBeenCalledWith(true, ["iq__2"]);
+  });
+
+  it("drops a load-more page when a reload started meanwhile", async () => {
+    const {store, mockClient} = makeStore();
+    (mockClient as any).utils = {DecodeVersionHash: (hash: string) => ({objectId: hash.replace("hq__", "iq__")})};
+    store.rootStore.settingsStore.useContentGroup = true;
+    store.rootStore.streamStatusStore.LoadAllStreamsStatus = vi.fn();
+    store.streamsLoaded = true;
+    store.streamsScope = "dated";
+    store.tenantContentHasMore = true;
+    store._tenantContentQuery = {siteId: "iq__site", terms: []};
+    mockClient.TenantContent.mockImplementationOnce(() => {
+      store._streamLoadId++;
+      return Promise.resolve({versions: [{id: "iq__2", hash: "hq__2"}], paging: {more: false}});
+    });
+
+    await store.LoadMoreStreamList();
+
+    expect(store.rootStore.streamStatusStore.streams).toEqual({});
+    expect(store.rootStore.streamStatusStore.LoadAllStreamsStatus).not.toHaveBeenCalled();
   });
 
   it("ORs several terms with one unpaged query each, unioned by object id", async () => {
@@ -251,7 +292,7 @@ describe("StreamListStore.SetStreams", () => {
 
     store.SetStreams({streams: {a: {slug: "a"}}});
 
-    expect(store.rootStore.streamStatusStore._ReplaceStreams).toHaveBeenCalledWith({streams: {a: {slug: "a"}}});
+    expect(store.rootStore.streamStatusStore._ReplaceStreams).toHaveBeenCalledWith({streams: {a: {slug: "a"}}, append: false});
     expect(store.selectedRecords.map((r: any) => r.slug)).toEqual(["a"]);
   });
 

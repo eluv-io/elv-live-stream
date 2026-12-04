@@ -32,7 +32,11 @@ export interface TenantContentPaging {
   more?: boolean;
 }
 
-export const TENANT_CONTENT_PAGE_SIZE = 100;
+export const TENANT_CONTENT_PAGE_SIZE = 200;
+
+// Paged streams-page queries sort by title_id so a group's members land on the same page (the table re-sorts client-side).
+// The fabric drops objects without the field from a query sorted by it.
+export const TENANT_CONTENT_SORT_BY = LIVE_STREAM_QUERY_FIELDS.titleId;
 
 // Index data returned with each version: query fields (the Fabric default) plus fabric tags.
 export const TENANT_CONTENT_INCLUDE = ["fields", "tags"];

@@ -568,6 +568,16 @@ export const LogSummary = (entries: string[], maxLength=80): string => {
   return entries.length > 1 ? `${truncated} (+${entries.length - 1} more)` : truncated;
 };
 
+const INTERLACED_FIELD_ORDERS = ["tt", "bb", "tb", "bt"];
+
+/** Width x height plus `i` for an interlaced probe `field_order`, else `p`; "" without a probe. */
+export const ProbeResolution = (probe?: Pick<ProbeStream, "width" | "height" | "field_order">): string => {
+  if(!probe) { return ""; }
+
+  const scan = INTERLACED_FIELD_ORDERS.includes(probe.field_order ?? "") ? "i" : "p";
+  return `${probe.width}x${probe.height}${scan}`;
+};
+
 export type StreamSource = "srt" | "ts" | "rtp" | "rtmp";
 export type StreamPackaging = "rtp" | "ts" | "fmp4";
 

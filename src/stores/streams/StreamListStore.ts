@@ -15,6 +15,7 @@ import {
   TENANT_CONTENT_INCLUDE,
   TENANT_CONTENT_PAGE_SIZE,
   TENANT_CONTENT_SELECT,
+  TENANT_CONTENT_SORT_BY,
   TenantContentFilter,
   UserTagTerm,
   type StreamListData,
@@ -208,8 +209,8 @@ class StreamListStore {
   };
 
   /** Replace streamStatusStore.streams with a new list, then drop list state that no longer applies. */
-  SetStreams = ({streams}: {streams: StreamMap}) => {
-    this.rootStore.streamStatusStore._ReplaceStreams({streams});
+  SetStreams = ({streams, append=false}: {streams: StreamMap, append?: boolean}) => {
+    this.rootStore.streamStatusStore._ReplaceStreams({streams, append});
     // Scoped list changed - the modal's full set may be stale; refetch on next open.
     this.allStreamsLoaded = false;
     this._allStreamsPromise = null;
@@ -350,12 +351,14 @@ class StreamListStore {
 
     this._loadingMoreStreams = true;
     this.loadingMoreStreams = true;
+    const loadId = this._streamLoadId;
     let newSlugs: string[] = [];
     try {
       const added = yield this.LoadMoreTenantLiveStreamContent();
       newSlugs = Object.keys(added || {});
-      // Skip stale rows if a reload started meanwhile.
-      if(newSlugs.length > 0 && this.streamsLoaded && !this._loadingStreams) {
+      // Skip stale rows if a reload started meanwhile. Not `_loadingStreams`: it stays true through the
+      // first page's status pass, and dropping the page here loses it (the cursor has already advanced).
+      if(newSlugs.length > 0 && this.streamsLoaded && loadId === this._streamLoadId) {
         yield this.LoadStreams({streamMetadata: added, append: true, fetchObjectData: !this.rootStore.settingsStore.useContentGroup});
       } else {
         newSlugs = [];
@@ -541,6 +544,7 @@ class StreamListStore {
       } else if(paged) {
         const {versions: page, paging} = yield this.client.TenantContent({
           filter: TenantContentFilter(siteId, dateRange, queryTerms),
+          sortBy: TENANT_CONTENT_SORT_BY,
           start: 0,
           limit: TENANT_CONTENT_PAGE_SIZE,
           include: TENANT_CONTENT_INCLUDE,
@@ -596,6 +600,7 @@ class StreamListStore {
 
       const {versions, paging} = yield this.client.TenantContent({
         filter,
+        sortBy: TENANT_CONTENT_SORT_BY,
         start,
         limit: TENANT_CONTENT_PAGE_SIZE,
         include: TENANT_CONTENT_INCLUDE,
@@ -699,7 +704,7 @@ class StreamListStore {
    */
   *LoadStreams({streamMetadata, append=false, fetchObjectData=true}: {streamMetadata: StreamMap, append?: boolean, fetchObjectData?: boolean}): Generator<any, void> {
     const enriched: StreamMap = yield this._EnrichStreams({streamMetadata, fetchObjectData});
-    this.SetStreams({streams: append ? {...this.rootStore.streamStatusStore.streams, ...enriched} : enriched});
+    this.SetStreams({streams: append ? {...this.rootStore.streamStatusStore.streams, ...enriched} : enriched, append});
     this.rootStore.streamGroupStore.BuildGroups(this.rootStore.streamStatusStore.streams);
   }
 
