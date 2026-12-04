@@ -15,11 +15,15 @@ const AudioTracksTable = observer(({
   disabled
 }) => {
   const HandleFormChange = ({index, key, value}) => {
+    HandleFormChanges({index, changes: {[key]: value}});
+  };
+
+  const HandleFormChanges = ({index, changes}) => {
     setAudioFormData({
       ...audioFormData,
       [index]: {
         ...audioFormData[index],
-        [key]: value
+        ...changes
       }
     });
   };
@@ -166,20 +170,11 @@ const AudioTracksTable = observer(({
                     disabled={disabled}
                     onChange={(event) => {
                       const value = event.target.checked;
-                      HandleFormChange({
+                      // Playout requires record; one update so the second write doesn't clobber the first
+                      HandleFormChanges({
                         index: item.stream_index,
-                        key: "record",
-                        value
+                        changes: value ? {record: true} : {record: false, playout: false}
                       });
-
-                      // Make sure playout is set to false when record is false
-                      if(!value) {
-                        HandleFormChange({
-                          index: item.stream_index,
-                          key: "playout",
-                          value: false
-                        });
-                      }
                     }}
                   />
                 )
