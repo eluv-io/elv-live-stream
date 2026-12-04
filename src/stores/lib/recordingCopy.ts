@@ -29,10 +29,10 @@ export const CopyToVodRange = ({periods, startTime, endTime, nowSec}: {
   const startSec = startTime ? EpochSec(startTime) : first?.start_time_epoch_sec;
   const endSec = endTime ? EpochSec(endTime) : (last?.end_time_epoch_sec || nowSec);
 
-  // -1 (not the period id) when trimming; the period id copies the whole period regardless of times
+  // Always the period's index: -1 means the newest period, which may be an empty restart
   if(sorted.length === 1) {
     return {
-      recordingPeriod: startTime || endTime ? -1 : first.id,
+      recordingPeriod: first.id,
       startTime: startTime ? IsoTime(startSec) : undefined,
       endTime: endTime ? IsoTime(endSec) : undefined,
       startSec,

@@ -236,8 +236,8 @@ class RecordingCopyStore {
     const {id: objectId, writeToken} = yield this.client.CreateContentObject({
       libraryId,
       options: titleType ?
-        {type: titleType, meta: {public: {name: title}}} :
-        {}
+        {type: titleType, meta: {public: {name: title}}, createKMSConk: true} :
+        {createKMSConk: true}
     });
 
     yield this.client.FinalizeContentObject({
