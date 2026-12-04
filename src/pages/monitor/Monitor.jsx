@@ -1,9 +1,13 @@
-import {useEffect, useMemo, useState} from "react";
+import {useEffect, useState} from "react";
 import {observer} from "mobx-react-lite";
-import {ActionIcon, Box, Button, Flex, Group, Loader, Menu, Text, Title} from "@mantine/core";
+import {ActionIcon, Box, Button, Checkbox, Flex, Group, Loader, Menu, Text, Title} from "@mantine/core";
 import {useClipboard, useDebouncedValue} from "@mantine/hooks";
 import Actions from "@/components/table/actions/Actions.jsx";
 import TagFilterRow from "@/components/table/tag-filter-row/TagFilterRow.jsx";
+import BatchActions from "@/components/table/batch-actions/BatchActions.jsx";
+import StatusSummaryBar from "@/components/table/status-summary-bar/StatusSummaryBar.jsx";
+import useStreamBatchActions from "@/pages/streams/useStreamBatchActions.jsx";
+import {CountByTile, MatchesTiles, STATUS_TILES} from "@/stores/lib/streamStatusTiles.ts";
 import {useWindowVirtualizer} from "@tanstack/react-virtual";
 
 import {streamModalStore, rootStore, streamStatusStore, streamDetailStore, streamListStore} from "@/stores/index.ts";
@@ -22,7 +26,7 @@ import {
   IconPlayerPlay,
   IconPlayerStop
 } from "@tabler/icons-react";
-import {QUALITY_MAP, STATUS_MAP} from "@/utils/constants.ts";
+import {STATUS_MAP} from "@/utils/constants.ts";
 import {notifications} from "@mantine/notifications";
 import {useNavigate} from "react-router-dom";
 import {TsPackagingOnly} from "@/utils/stream/streamActions.jsx";
@@ -163,19 +167,30 @@ const OverflowMenu = observer(({stream}) => {
   );
 });
 
-const GridItem = observer(({stream, index}) => {
+const GridItem = observer(({stream, index, selected, onSelectedChange}) => {
   const record = streamStatusStore.streams?.[stream.slug] ?? stream;
   const tsPackagingOnly = TsPackagingOnly(record);
 
   return (
     <Flex direction="column" w="100%" style={{minWidth: 0}}>
-      <VideoContainer
-        index={index}
-        slug={record.slug}
-        showPreview={streamStatusStore.showMonitorPreviews && !tsPackagingOnly}
-        playable={record.status === "running" && !tsPackagingOnly}
-        capLevelToPlayerSize
-      />
+      <Box pos="relative" className={styles.thumbnail}>
+        <VideoContainer
+          index={index}
+          slug={record.slug}
+          showPreview={streamStatusStore.showMonitorPreviews && !tsPackagingOnly}
+          playable={record.status === "running" && !tsPackagingOnly}
+          capLevelToPlayerSize
+        />
+        <Checkbox
+          className={styles.thumbnailCheckbox}
+          classNames={{input: styles.thumbnailCheckboxInput}}
+          radius={2}
+          data-checked={selected || undefined}
+          checked={selected}
+          onChange={event => onSelectedChange(event.currentTarget.checked)}
+          aria-label={`Select ${record.title || record.objectId}`}
+        />
+      </Box>
       <Flex flex={1} p="0.5rem 0 0.5rem" w="100%">
         <Flex direction="column" w="100%" gap={0}>
           <Group mb={5} gap={10} w="100%" maw="100%" wrap="nowrap">
@@ -219,8 +234,9 @@ const GridItem = observer(({stream, index}) => {
               record.status &&
               <StatusIndicator
                 status={record.status}
+                errors={record.errors}
+                quality={record.quality}
                 size="sm"
-                showWarning={record.status?.quality && record.status.quality !== QUALITY_MAP.GOOD}
               />
             }
           </Flex>
@@ -233,6 +249,8 @@ const GridItem = observer(({stream, index}) => {
 const Monitor = observer(() => {
   const [filter, setFilter] = useState("");
   const [tagFilter, setTagFilter] = useState([]);
+  const [statusFilter, setStatusFilter] = useState([]);
+  const [selectedRecords, setSelectedRecords] = useState([]);
   const [debouncedFilter] = useDebouncedValue(filter, 200);
 
   useEffect(() => {
@@ -242,10 +260,9 @@ const Monitor = observer(() => {
     }
   }, []);
 
-  const streams = useMemo(() => {
-    if(!streamStatusStore.streams) { return undefined; }
-    const textFilter = debouncedFilter.toLowerCase();
-    return Object.values(streamStatusStore.streams)
+  const textFilter = debouncedFilter.toLowerCase();
+  const streamsBeforeStatusFilter = !streamStatusStore.streams ? undefined :
+    Object.values(streamStatusStore.streams)
       .filter(record => {
         const matchesText = !textFilter ||
           record.title?.toLowerCase().includes(textFilter) ||
@@ -255,17 +272,24 @@ const Monitor = observer(() => {
         return matchesText && matchesTags;
       })
       .sort(SortTable({sortStatus: {columnAccessor: "title", direction: "asc"}}));
-  }, [streamStatusStore.streams, debouncedFilter, tagFilter]);
+  const streams = streamsBeforeStatusFilter?.filter(record => MatchesTiles(record, statusFilter));
 
-  const rows = useMemo(() => {
-    if(!streams) return [];
-    const result = [];
-    for(let i = 0; i < streams.length; i += COLS) {
-      result.push(streams.slice(i, i + COLS));
-    }
+  const rows = [];
+  for(let i = 0; i < (streams?.length ?? 0); i += COLS) {
+    rows.push(streams.slice(i, i + COLS));
+  }
 
-    return result;
-  }, [streams]);
+  const {actions: batchActions, modals: batchModals} = useStreamBatchActions({selectedRecords, setSelectedRecords});
+  const allSelected = !!streams?.length && streams.every(r => selectedRecords.some(s => s.slug === r.slug));
+  const IsSelected = record => selectedRecords.some(r => r.slug === record.slug);
+  const SetSelected = (record, selected) => setSelectedRecords(current =>
+    selected ? [...current, record] : current.filter(r => r.slug !== record.slug)
+  );
+
+  const SetStatusFilter = keys => {
+    setStatusFilter(keys);
+    setSelectedRecords(current => current.filter(r => MatchesTiles(streamStatusStore.streams[r.slug] ?? r, keys)));
+  };
 
   const rowVirtualizer = useWindowVirtualizer({
     count: rows.length,
@@ -291,13 +315,31 @@ const Monitor = observer(() => {
         tagFilter={tagFilter}
         onTagFilterChange={setTagFilter}
       />
+      <StatusSummaryBar
+        tiles={STATUS_TILES}
+        counts={CountByTile(streamsBeforeStatusFilter ?? [])}
+        selected={statusFilter}
+        onChange={SetStatusFilter}
+        loading={streamListStore.statusTilesLoading}
+      />
       <TagFilterRow
         tags={streamListStore.allTags}
         selectedTags={tagFilter}
-        onTagToggle={(tag) => setTagFilter(current =>
-          current.includes(tag) ? current.filter(t => t !== tag) : [...current, tag]
-        )}
+        onTagToggle={(tag) => {
+          setTagFilter(current =>
+            current.includes(tag) ? current.filter(t => t !== tag) : [...current, tag]
+          );
+          setSelectedRecords([]);
+        }}
         onClearAll={() => setTagFilter([])}
+      />
+      <BatchActions
+        selectedRecords={selectedRecords}
+        allSelected={allSelected}
+        selectAllDisabled={!streams}
+        SelectAll={() => setSelectedRecords(allSelected ? [] : streams)}
+        actions={batchActions}
+        summary={streams ? `Showing ${streams.length.toLocaleString()} of ${Object.keys(streamStatusStore.streams).length.toLocaleString()} streams` : null}
       />
       {
         !streams ?
@@ -326,13 +368,20 @@ const Monitor = observer(() => {
                     }}
                   >
                     {rowStreams.map((stream, colIndex) => (
-                      <GridItem key={stream.slug} stream={stream} index={rowPos * COLS + colIndex} />
+                      <GridItem
+                        key={stream.slug}
+                        stream={stream}
+                        index={rowPos * COLS + colIndex}
+                        selected={IsSelected(stream)}
+                        onSelectedChange={selected => SetSelected(stream, selected)}
+                      />
                     ))}
                   </div>
                 );
               })}
             </div>
       }
+      {batchModals}
     </PageContainer>
   );
 });

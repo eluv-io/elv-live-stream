@@ -11,3 +11,43 @@
 .searchBar {
   border-radius: 5px !important;
 }
+
+/* Hover dims the thumbnail so the checkbox stays visible; stays under the play icon (z-index 10). */
+.thumbnail::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 11px;
+  background-color: rgb(0 0 0 / 50%);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.thumbnail:hover::after {
+  opacity: 1;
+}
+
+.thumbnailCheckbox {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 20;
+  opacity: 0;
+}
+
+.thumbnailCheckbox:focus-within,
+.thumbnailCheckbox[data-checked],
+.thumbnail:hover .thumbnailCheckbox {
+  opacity: 1;
+}
+
+.thumbnailCheckboxInput {
+  background-color: transparent;
+  border: 1px solid var(--mantine-color-elv-gray-1);
+
+  &:checked {
+    background-color: var(--mantine-color-blue-6);
+    border-color: var(--mantine-color-white);
+  }
+}

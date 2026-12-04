@@ -4,9 +4,7 @@ import {useNavigate} from "react-router-dom";
 import {useDisclosure} from "@mantine/hooks";
 import {ActionIcon, Button, Divider, Group, Popover, Select, Text, Tooltip} from "@mantine/core";
 import {DatePicker} from "@mantine/dates";
-import DuplicateStreamModal from "@/pages/streams/modals/DuplicateStreamModal.jsx";
-import EditTagsModal from "@/pages/streams/modals/EditTagsModal.jsx";
-import {settingsStore, streamModalStore, streamStatusStore, streamGroupStore, streamListStore} from "@/stores/index.ts";
+import {settingsStore, streamStatusStore, streamGroupStore, streamListStore} from "@/stores/index.ts";
 import {DATE_RANGE_PRESET_OPTIONS, FormatDateFilter, FormatDateRangeLabel, ShiftDateRangePreset, SortStreams} from "@/utils/helpers.ts";
 import {useDebouncedCallback} from "@mantine/hooks";
 import PageContainer from "@/components/page-container/PageContainer.jsx";
@@ -16,16 +14,12 @@ import TagFilterRow from "@/components/table/tag-filter-row/TagFilterRow.jsx";
 import BatchActions from "@/components/table/batch-actions/BatchActions.jsx";
 import StatusSummaryBar from "@/components/table/status-summary-bar/StatusSummaryBar.jsx";
 import {STATUS_TILES} from "@/stores/lib/streamStatusTiles.ts";
-import {notifications} from "@mantine/notifications";
-import {IconArrowsMaximize, IconArrowsMinimize, IconChevronLeft, IconChevronRight, IconCopy, IconLabel, IconPlayerPlay, IconPlayerStop, IconRefresh, IconTrash} from "@tabler/icons-react";
-import {CalendarMonthIcon, EndIcon} from "@/assets/icons/index.js";
+import useStreamBatchActions from "@/pages/streams/useStreamBatchActions.jsx";
+import {IconArrowsMaximize, IconArrowsMinimize, IconChevronLeft, IconChevronRight} from "@tabler/icons-react";
+import {CalendarMonthIcon} from "@/assets/icons/index.js";
 import styles from "./Streams.module.css";
 
-const EndRecordingIcon = (props) => <EndIcon width={16} height={16} {...props} />;
-
 const Streams = observer(() => {
-  const [showDuplicateModal, {open: openDuplicate, close: closeDuplicate}] = useDisclosure(false);
-  const [showEditTagsModal, {open: openEditTags, close: closeEditTags}] = useDisclosure(false);
   const [showDatePicker, {toggle: toggleDatePicker, close: closeDatePicker}] = useDisclosure(false);
   const navigate = useNavigate();
 
@@ -33,6 +27,7 @@ const Streams = observer(() => {
   // to a stream detail page and back.
   const {datePreset, referenceDate, selectedRecords, sortStatus} = streamListStore;
   const setSelectedRecords = streamListStore.SetSelectedRecords;
+  const {actions: batchActions, modals: batchModals} = useStreamBatchActions({selectedRecords, setSelectedRecords});
 
   const ToggleGroup = (titleId) => streamGroupStore.ToggleExpandedGroup(titleId);
 
@@ -136,75 +131,6 @@ const Streams = observer(() => {
 
   const datePresetLabel = DATE_RANGE_PRESET_OPTIONS.find(({value}) => value === datePreset)?.label.toLowerCase();
   const dateRangeLabel = FormatDateRangeLabel(datePreset, referenceDate);
-
-  const refreshSelectedStatus = () =>
-    Promise.all(selectedRecords.map(r => streamStatusStore.CheckStatus({objectId: r.objectId, slug: r.slug, update: true})));
-
-  const openBatchModal = (op) => {
-    streamModalStore.SetBatchModal({
-      op,
-      records: selectedRecords.map(r => streamStatusStore.streams[r.slug] ?? r),
-      notifications,
-      Callback: refreshSelectedStatus
-    });
-  };
-
-  const batchActions = [
-    {
-      label: "Start",
-      id: "start-batch-action",
-      icon: IconPlayerPlay,
-      onClick: () => openBatchModal("START"),
-      disabled: selectedRecords.length === 0
-    },
-    {
-      label: "Stop",
-      id: "stop-batch-action",
-      icon: IconPlayerStop,
-      onClick: () => openBatchModal("STOP"),
-      disabled: selectedRecords.length === 0
-    },
-    {
-      label: "Restart",
-      id: "restart-batch-action",
-      icon: IconRefresh,
-      onClick: () => openBatchModal("RESTART"),
-      disabled: selectedRecords.length === 0
-    },
-    {
-      label: "Deactivate",
-      id: "deactivate-batch-action",
-      icon: EndRecordingIcon,
-      onClick: () => openBatchModal("DEACTIVATE"),
-      disabled: selectedRecords.length === 0
-    },
-    {
-      label: "Delete",
-      id: "delete-batch-action",
-      icon: IconTrash,
-      onClick: () => streamModalStore.SetBatchModal({
-        op: "DELETE",
-        records: selectedRecords.map(r => streamStatusStore.streams[r.slug] ?? r),
-        notifications,
-        Callback: () => setSelectedRecords([])
-      }),
-      disabled: selectedRecords.length === 0
-    },
-    {
-      label: "Duplicate",
-      id: "duplicate-batch-action",
-      icon: IconCopy,
-      onClick: openDuplicate,
-      disabled: selectedRecords.length !== 1
-    },
-    {
-      label: "Edit Tags",
-      id: "edit-tags-batch-action",
-      icon: IconLabel,
-      onClick: openEditTags,
-      disabled: selectedRecords.length === 0
-    }
-  ];
 
   const hasGroups = Object.keys(streamGroupStore.groups || {}).length > 0;
   const groupActions = !hasGroups ? [] : [
@@ -331,16 +257,7 @@ const Streams = observer(() => {
         hasMore={streamListStore.hasMoreStreams}
         loadingMore={streamListStore.loadingMoreStreams}
       />
-      <DuplicateStreamModal
-        opened={showDuplicateModal}
-        onClose={closeDuplicate}
-        records={selectedRecords}
-      />
-      <EditTagsModal
-        opened={showEditTagsModal}
-        onClose={closeEditTags}
-        records={selectedRecords.map(r => streamStatusStore.streams[r.slug] ?? r)}
-      />
+      {batchModals}
     </PageContainer>
   );
 });
