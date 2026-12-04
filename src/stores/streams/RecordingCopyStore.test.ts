@@ -215,7 +215,7 @@ describe("CopyToVod", () => {
     const {store, mockClient} = makeCopyToVodStore();
     await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: singlePeriod, title: "My Custom Title"});
     expect(mockClient.CreateContentObject).toHaveBeenCalledWith(
-      expect.objectContaining({options: {}})
+      expect.objectContaining({options: {createKMSConk: true}})
     );
     // title passed to StreamCopyToVod indirectly via copies metadata
     const replaceCall = mockClient.ReplaceMetadata.mock.calls.find(
@@ -247,16 +247,16 @@ describe("CopyToVod", () => {
     await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: singlePeriod, title: "T"});
     expect(mockClient.CreateContentObject).toHaveBeenCalledWith(
       expect.objectContaining({
-        options: {type: "hq__typehash", meta: {public: {name: "T"}}}
+        options: {type: "hq__typehash", meta: {public: {name: "T"}}, createKMSConk: true}
       })
     );
   });
 
-  it("passes empty options to CreateContentObject when titleContentType is falsy", async () => {
+  it("passes only createKMSConk to CreateContentObject when titleContentType is falsy", async () => {
     const {store, mockClient} = makeCopyToVodStore({titleContentType: null});
     await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: singlePeriod});
     expect(mockClient.CreateContentObject).toHaveBeenCalledWith(
-      expect.objectContaining({options: {}})
+      expect.objectContaining({options: {createKMSConk: true}})
     );
   });
 
