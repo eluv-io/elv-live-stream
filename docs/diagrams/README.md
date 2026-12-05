@@ -17,3 +17,4 @@ This folder is intentionally separate from `.claude/` and `CLAUDE.md` (which are
 - [profile-apply.md](profile-apply.md) — `StreamApplyProfile` flow, `probeCleared` branching
 - [save-discard.md](save-discard.md) — cross-tab dirty tracking, Save/Discard, unsaved-changes modal
 - [output-lifecycle.md](output-lifecycle.md) — output stream creation/configuration lifecycle
+- [stream-filtering.md](stream-filtering.md) — Streams/Monitor filter pipeline, status summary tiles, "Showing X of Y"
