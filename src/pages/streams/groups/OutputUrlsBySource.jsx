@@ -11,12 +11,12 @@ import {
   Stack,
   Table,
   Text,
-  Tooltip,
   UnstyledButton
 } from "@mantine/core";
 import {IconCheck, IconChevronRight, IconCopy} from "@tabler/icons-react";
 import CollapsibleSection from "@/components/collapsible-section/CollapsibleSection.jsx";
 import {SOURCE_PACKAGING_COLOR_MAP} from "@/utils/constants.ts";
+import CopyControl from "@/components/copy-control/CopyControl.jsx";
 import sharedStyles from "@/assets/shared.module.css";
 
 const URL_MODES = [
@@ -185,23 +185,6 @@ const OfferingSwitch = ({offerings, value, onChange}) => (
       );
     })}
   </Group>
-);
-
-const CopyControl = ({value}) => (
-  <CopyButton value={value} timeout={2000}>
-    {({copied, copy}) => (
-      <Tooltip label={copied ? "Copied" : "Copy"} position="bottom">
-        <ActionIcon
-          variant="transparent"
-          c="elv-gray.6"
-          size={20}
-          onClick={event => { event.stopPropagation(); copy(); }}
-        >
-          {copied ? <IconCheck size={20} /> : <IconCopy size={20} />}
-        </ActionIcon>
-      </Tooltip>
-    )}
-  </CopyButton>
 );
 
 const CopyAllButton = ({value, disabled}) => (
