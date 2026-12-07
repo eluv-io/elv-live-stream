@@ -4,6 +4,7 @@ import {ActionIcon, Badge, Box, Button, Center, Checkbox, Group, Loader, Loading
 import {useVirtualizer} from "@tanstack/react-virtual";
 import {IconArrowNarrowDown, IconArrowNarrowUp, IconArrowsVertical, IconChevronRight} from "@tabler/icons-react";
 import {SanitizeUrl, FormatStreamDate, FormatStreamEventTime} from "@/utils/helpers.ts";
+import CopyControl from "@/components/copy-control/CopyControl.jsx";
 import StatusIndicator from "@/components/status-indicator/StatusIndicator.jsx";
 import {GetStreamActions} from "@/utils/stream/streamActions.jsx";
 import sharedStyles from "@/assets/shared.module.css";
@@ -112,9 +113,12 @@ const BuildColumns = ({showActions, onNameClick, onViewSummary, getRowActions}) 
     title: "URL",
     width: "minmax(200px, 1.5fr)",
     render: record => (
-      <Text fz={14} lineClamp={1} c="elv-gray.9" fw={500} style={{wordBreak: "break-all"}} title={SanitizeUrl({url: record.originUrl})}>
-        {SanitizeUrl({url: record.originUrl})}
-      </Text>
+      <Group gap={4} wrap="nowrap" miw={0}>
+        <Text fz={14} lineClamp={1} c="elv-gray.9" fw={500} flex="1 1 auto" miw={0} style={{wordBreak: "break-all"}} title={SanitizeUrl({url: record.originUrl})}>
+          {SanitizeUrl({url: record.originUrl})}
+        </Text>
+        {record.originUrl ? <CopyControl value={record.originUrl} size={16} /> : null}
+      </Group>
     )
   },
   {
