@@ -7,7 +7,6 @@ import {MergedStreamTags} from "@/stores/lib/fabricTags";
 import {FetchFabricTags} from "@/stores/lib/streamIndex";
 import type {StreamInfo} from "@/stores/TenantStore";
 import {
-  NameTerm,
   NextTenantPageStart,
   StreamInfoFromMeta,
   StreamInfoFromTenantVersion,
@@ -17,7 +16,7 @@ import {
   TENANT_CONTENT_SELECT,
   TENANT_CONTENT_SORT_BY,
   TenantContentFilter,
-  UserTagTerm,
+  UserTagsTerms,
   type StreamListData,
   type TenantContentVersion
 } from "@/stores/lib/tenantContent";
@@ -135,9 +134,9 @@ class StreamListStore {
     return [...this.rootStore.settingsStore.sortedDeclaredTags, ...this.discoverTags];
   }
 
-  // Only the RADIO tag filters by name; every other tag matches the stream's own tags
   IsNameTag = (tag: string): boolean => {
-    return this.rootStore.settingsStore.declaredTags.includes(tag) && tag.toLowerCase() === "radio";
+    const {declaredTags, useContentGroup} = this.rootStore.settingsStore;
+    return !useContentGroup && declaredTags.includes(tag) && tag.toLowerCase() === "radio";
   };
 
   StreamMatchesTag = (stream: StreamInfo, tag: string): boolean => {
@@ -146,13 +145,10 @@ class StreamListStore {
       !!stream.tags?.includes(tag);
   };
 
-  /**
-   * One TenantContent term per selected tag (content-group path): the RADIO name tag matches `name`,
-   * every other tag its fabric tag. Several terms are OR'd by running one query per term.
-   */
+  /** The selected tags as OR'd fabric-tag TenantContent terms (content-group path); usually one. */
   get tenantTagTerms(): string[] {
     if(!this.rootStore.settingsStore.useContentGroup) { return []; }
-    return this.activeTagFilter.filter(Boolean).map(tag => this.IsNameTag(tag) ? NameTerm(tag) : UserTagTerm(tag));
+    return UserTagsTerms(this.activeTagFilter.filter(Boolean));
   }
 
   // Search text is matched client-side (title, id, tags), so an active search loads the full set without paging
@@ -274,7 +270,7 @@ class StreamListStore {
       // An object-id search ("iq__…") can't be expressed as a TenantContent filter, so it loads every date.
       dateRange: (scoped && useDateFilter && !this.tableFilterIsObjectId ? this.dateRangeFilter : [null, null]) as [Date | null, Date | null],
       terms,
-      // Several tag terms run one query each, which isn't paged.
+      // Several terms run one query each, which isn't paged.
       paged: scoped && !this.searchNeedsFullLoad && terms.length <= 1
     };
   }

@@ -163,11 +163,18 @@ export const StreamInfoFromTenantVersion = (version: TenantContentVersion): Part
   return info;
 };
 
-/** TenantContent `name` contains-term. */
-export const NameTerm = (name: string): string => `name:co:${name}`;
-
-/** TenantContent term matching a stream's fabric user tag. */
-export const UserTagTerm = (tag: string): string => `tag:eq:${FabricUserTag(tag)}`;
+/**
+ * OR'd TenantContent terms matching streams carrying any of the given fabric user tags.
+ * `:in:` splits on commas with no escape, so a tag containing one gets its own `eq` term.
+ */
+export const UserTagsTerms = (tags: string[]): string[] => {
+  const listable = tags.filter(tag => !tag.includes(","));
+  const eqTerm = (tag: string) => `tag:eq:${FabricUserTag(tag)}`;
+  const terms = tags.filter(tag => tag.includes(",")).map(eqTerm);
+  if(listable.length === 1) { terms.unshift(eqTerm(listable[0])); }
+  if(listable.length > 1) { terms.unshift(`tag:in:${listable.map(FabricUserTag).join(",")}`); }
+  return terms;
+};
 
 /** TenantContent filter for a site, with an optional date range (`date` query field) and extra AND'd terms. */
 export const TenantContentFilter = (siteId: string, dateRange?: [Date | null, Date | null], terms: string[] = []): string[] => {

@@ -1,5 +1,24 @@
 import {describe, it, expect} from "vitest";
-import {NameTerm, NextTenantPageStart, StreamInfoFromTenantVersion, TenantContentFilter, UserTagTerm} from "@/stores/lib/tenantContent";
+import {NextTenantPageStart, StreamInfoFromTenantVersion, TenantContentFilter, UserTagsTerms} from "@/stores/lib/tenantContent";
+
+describe("UserTagsTerms", () => {
+  it("matches one tag with eq and several with in", () => {
+    expect(UserTagsTerms(["VERT"])).toEqual(["tag:eq:elv:media:live_stream:tag:VERT"]);
+    expect(UserTagsTerms(["RADIO", "VERT"])).toEqual(["tag:in:elv:media:live_stream:tag:RADIO,elv:media:live_stream:tag:VERT"]);
+  });
+
+  it("gives a tag containing a comma its own eq term instead of splitting it in the in list", () => {
+    expect(UserTagsTerms(["RADIO", "Finals, Day 1", "VERT"])).toEqual([
+      "tag:in:elv:media:live_stream:tag:RADIO,elv:media:live_stream:tag:VERT",
+      "tag:eq:elv:media:live_stream:tag:Finals, Day 1"
+    ]);
+    expect(UserTagsTerms(["Finals, Day 1"])).toEqual(["tag:eq:elv:media:live_stream:tag:Finals, Day 1"]);
+  });
+
+  it("returns no terms for no tags", () => {
+    expect(UserTagsTerms([])).toEqual([]);
+  });
+});
 
 describe("TenantContentFilter", () => {
   it("scopes to the site group only when no range or names are given", () => {
@@ -7,8 +26,8 @@ describe("TenantContentFilter", () => {
   });
 
   it("AND's the given terms after the group", () => {
-    expect(TenantContentFilter("iq__site", undefined, [NameTerm("foo"), UserTagTerm("vip")])).toEqual([
-      "group:eq:iq__site", "name:co:foo", "tag:eq:elv:media:live_stream:tag:vip"
+    expect(TenantContentFilter("iq__site", undefined, UserTagsTerms(["vip"]))).toEqual([
+      "group:eq:iq__site", "tag:eq:elv:media:live_stream:tag:vip"
     ]);
   });
 
