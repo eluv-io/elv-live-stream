@@ -421,6 +421,7 @@ const CopyToVodModal = observer(({
                 data={PLAYOUT_FORMAT_OPTIONS}
                 placeholder="Select DRM"
                 required={true}
+                clearable
                 key={form.key("playoutFormats")}
                 {...form.getInputProps("playoutFormats")}
               />
