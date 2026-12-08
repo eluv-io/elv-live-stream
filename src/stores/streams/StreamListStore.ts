@@ -7,7 +7,6 @@ import {MergedStreamTags} from "@/stores/lib/fabricTags";
 import {FetchFabricTags} from "@/stores/lib/streamIndex";
 import type {StreamInfo} from "@/stores/TenantStore";
 import {
-  NameTerm,
   NextTenantPageStart,
   StreamInfoFromMeta,
   StreamInfoFromTenantVersion,
@@ -17,7 +16,7 @@ import {
   TENANT_CONTENT_SELECT,
   TENANT_CONTENT_SORT_BY,
   TenantContentFilter,
-  UserTagTerm,
+  UserTagsTerm,
   type StreamListData,
   type TenantContentVersion
 } from "@/stores/lib/tenantContent";
@@ -135,9 +134,9 @@ class StreamListStore {
     return [...this.rootStore.settingsStore.sortedDeclaredTags, ...this.discoverTags];
   }
 
-  // Only the RADIO tag filters by name; every other tag matches the stream's own tags
   IsNameTag = (tag: string): boolean => {
-    return this.rootStore.settingsStore.declaredTags.includes(tag) && tag.toLowerCase() === "radio";
+    const {declaredTags, useContentGroup} = this.rootStore.settingsStore;
+    return !useContentGroup && declaredTags.includes(tag) && tag.toLowerCase() === "radio";
   };
 
   StreamMatchesTag = (stream: StreamInfo, tag: string): boolean => {
@@ -146,13 +145,11 @@ class StreamListStore {
       !!stream.tags?.includes(tag);
   };
 
-  /**
-   * One TenantContent term per selected tag (content-group path): the RADIO name tag matches `name`,
-   * every other tag its fabric tag. Several terms are OR'd by running one query per term.
-   */
+  /** The selected tags as one fabric-tag TenantContent term (content-group path); empty when none are selected. */
   get tenantTagTerms(): string[] {
     if(!this.rootStore.settingsStore.useContentGroup) { return []; }
-    return this.activeTagFilter.filter(Boolean).map(tag => this.IsNameTag(tag) ? NameTerm(tag) : UserTagTerm(tag));
+    const tags = this.activeTagFilter.filter(Boolean);
+    return tags.length ? [UserTagsTerm(tags)] : [];
   }
 
   // Search text is matched client-side (title, id, tags), so an active search loads the full set without paging
@@ -274,8 +271,7 @@ class StreamListStore {
       // An object-id search ("iq__…") can't be expressed as a TenantContent filter, so it loads every date.
       dateRange: (scoped && useDateFilter && !this.tableFilterIsObjectId ? this.dateRangeFilter : [null, null]) as [Date | null, Date | null],
       terms,
-      // Several tag terms run one query each, which isn't paged.
-      paged: scoped && !this.searchNeedsFullLoad && terms.length <= 1
+      paged: scoped && !this.searchNeedsFullLoad
     };
   }
 
@@ -492,7 +488,7 @@ class StreamListStore {
   /**
    * paged=true fetches only the first page and records a resume cursor for
    * LoadMoreTenantLiveStreamContent; otherwise loops through every page.
-   * Several terms are OR'd: one full query per term, merged by object id (never paged).
+   * Terms are AND'd with the group and date filter.
    */
   *LoadTenantLiveStreamContent({siteId, dateRange, terms, force=false, paged=false}: {siteId?: string, dateRange?: [Date | null, Date | null], terms?: string[], force?: boolean, paged?: boolean} = {}): Generator<any, StreamMap> {
     if(!siteId) {
@@ -506,7 +502,6 @@ class StreamListStore {
 
     const [startDate, endDate] = dateRange || [null, null];
     const queryTerms = (terms || []).map(t => t.trim()).filter(Boolean);
-    if(queryTerms.length > 1) { paged = false; }
     const filterKey = JSON.stringify([
       siteId,
       startDate ? FormatDateFilter(startDate) : null,
@@ -536,12 +531,7 @@ class StreamListStore {
     try {
       let versions: TenantContentVersion[] = [];
 
-      if(queryTerms.length > 1) {
-        const results: TenantContentVersion[][] = yield Promise.all(
-          queryTerms.map(term => this._FetchAllTenantPages(TenantContentFilter(siteId, dateRange, [term])))
-        );
-        versions = results.flat();
-      } else if(paged) {
+      if(paged) {
         const {versions: page, paging} = yield this.client.TenantContent({
           filter: TenantContentFilter(siteId, dateRange, queryTerms),
           sortBy: TENANT_CONTENT_SORT_BY,

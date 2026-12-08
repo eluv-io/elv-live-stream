@@ -138,26 +138,6 @@ describe("StreamListStore tenant-query", () => {
     expect(store.rootStore.streamStatusStore.LoadAllStreamsStatus).not.toHaveBeenCalled();
   });
 
-  it("ORs several terms with one unpaged query each, unioned by object id", async () => {
-    const tenantContent = vi.fn().mockImplementation(({filter}) => Promise.resolve({
-      versions: filter.includes("name:co:RADIO") ?
-        [{id: "iq__r", hash: "hq__r"}, {id: "iq__both", hash: "hq__both"}] :
-        [{id: "iq__v", hash: "hq__v"}, {id: "iq__both", hash: "hq__both"}],
-      paging: {more: false}
-    }));
-    const {store} = makeStore({tenantContent});
-
-    const content = await store.LoadTenantLiveStreamContent({
-      siteId: "iq__site",
-      terms: ["name:co:RADIO", "tag:eq:elv:media:live_stream:tag:vip"],
-      paged: true
-    });
-
-    expect(tenantContent).toHaveBeenCalledTimes(2);
-    expect(Object.keys(content).sort()).toEqual(["iq__both", "iq__r", "iq__v"]);
-    expect(store.tenantContentHasMore).toBe(false);
-  });
-
   it("skips the radio-stream merge query when the request isn't date-scoped", async () => {
     const tenantContent = vi.fn().mockResolvedValue({versions: [{id: "iq__1", hash: "hq__1"}], paging: {more: false}});
     const {store} = makeStore({tenantContent});
@@ -234,10 +214,11 @@ describe("StreamListStore tag terms", () => {
     return store;
   };
 
-  it("maps RADIO to a name term and other tags to fabric tag terms", () => {
+  it("ORs every selected tag, RADIO included, into one paged fabric-tag term", () => {
     const store = makeTagStore(["RADIO", "vip"]);
 
-    expect(store.tenantTagTerms).toEqual(["name:co:RADIO", "tag:eq:elv:media:live_stream:tag:vip"]);
+    expect(store.tenantTagTerms).toEqual(["tag:in:elv:media:live_stream:tag:RADIO,elv:media:live_stream:tag:vip"]);
+    expect(store._TenantQuery().paged).toBe(true);
   });
 
   it("leaves tag filtering to the server on the content-group path", () => {
@@ -337,7 +318,7 @@ describe("StreamListStore._TenantQuery", () => {
     expect(store._TenantQuery({scoped: false})).toEqual({siteId: "iq__site", dateRange: [null, null], terms: [], paged: false});
   });
 
-  it("keeps date scope and paging for one tag term, but not for several", () => {
+  it("keeps date scope and paging for one tag or several", () => {
     const {store} = makeStore();
     Object.assign(store.rootStore.tenantStore, {siteId: "iq__site"});
     Object.assign(store.rootStore.settingsStore, {useDateFilter: true, useContentGroup: true});
@@ -347,7 +328,7 @@ describe("StreamListStore._TenantQuery", () => {
     expect(store._TenantQuery()).toEqual({siteId: "iq__site", dateRange: range, terms: ["tag:eq:elv:media:live_stream:tag:vip"], paged: true});
 
     store.RestoreTableTagFilter(["vip", "Finals"]);
-    expect(store._TenantQuery()).toMatchObject({dateRange: range, paged: false});
+    expect(store._TenantQuery()).toMatchObject({dateRange: range, paged: true});
   });
 });
 
