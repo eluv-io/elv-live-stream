@@ -1,5 +1,12 @@
 import {describe, it, expect} from "vitest";
-import {NameTerm, NextTenantPageStart, StreamInfoFromTenantVersion, TenantContentFilter, UserTagTerm} from "@/stores/lib/tenantContent";
+import {NextTenantPageStart, StreamInfoFromTenantVersion, TenantContentFilter, UserTagsTerm} from "@/stores/lib/tenantContent";
+
+describe("UserTagsTerm", () => {
+  it("matches one tag with eq and several with in", () => {
+    expect(UserTagsTerm(["VERT"])).toBe("tag:eq:elv:media:live_stream:tag:VERT");
+    expect(UserTagsTerm(["RADIO", "VERT"])).toBe("tag:in:elv:media:live_stream:tag:RADIO,elv:media:live_stream:tag:VERT");
+  });
+});
 
 describe("TenantContentFilter", () => {
   it("scopes to the site group only when no range or names are given", () => {
@@ -7,8 +14,8 @@ describe("TenantContentFilter", () => {
   });
 
   it("AND's the given terms after the group", () => {
-    expect(TenantContentFilter("iq__site", undefined, [NameTerm("foo"), UserTagTerm("vip")])).toEqual([
-      "group:eq:iq__site", "name:co:foo", "tag:eq:elv:media:live_stream:tag:vip"
+    expect(TenantContentFilter("iq__site", undefined, [UserTagsTerm(["vip"])])).toEqual([
+      "group:eq:iq__site", "tag:eq:elv:media:live_stream:tag:vip"
     ]);
   });
 
