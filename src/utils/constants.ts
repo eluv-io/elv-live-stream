@@ -43,6 +43,7 @@ export const DEFAULT_WATERMARK_IMAGE = {
   "wm_enabled": true
 };
 
+// Must match elv-client-js src/abr_profiles/playout_formats.js (enforced by constants.test.ts)
 export const PLAYOUT_FORMAT_OPTIONS = [
   {value: "hls-clear", label: "HLS Clear"},
   {value: "hls-aes128", label: "HLS AES-128"},
