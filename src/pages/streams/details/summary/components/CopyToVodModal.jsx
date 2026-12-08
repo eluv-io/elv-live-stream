@@ -37,7 +37,6 @@ const CopyToVodModal = observer(({
   close,
   defaultTitle,
   objectId,
-  slug,
   selectedPeriods,
   supportsTimeRange,
   retention,
@@ -49,6 +48,7 @@ const CopyToVodModal = observer(({
   const [loadingLibraries, setLoadingLibraries] = useState(false);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [loadingFormats, setLoadingFormats] = useState(false);
+  const formatsRequestRef = useRef(0);
   const [submitting, setSubmitting] = useState(false);
 
   const SetBusy = (busy) => {
@@ -254,18 +254,30 @@ const CopyToVodModal = observer(({
       form.setFieldValue("startTime", FormatTime(floor));
       form.setFieldValue("endTime", streamIsLive ? FormatTime(max) : "");
       LoadPlayoutFormats();
+    } else {
+      // Invalidate any in-flight formats request
+      formatsRequestRef.current++;
     }
   }, [show]);
 
-  // Defaults to the stream's own playback formats, else the new-stream default
+  // Defaults to the stream's formats, else (including on a failed read) the new-stream default
   const LoadPlayoutFormats = async() => {
+    const requestId = ++formatsRequestRef.current;
+    const isCurrent = () => requestId === formatsRequestRef.current;
+
+    setLoadingFormats(true);
+
+    let formats = [];
     try {
-      setLoadingFormats(true);
-      const {drm} = await streamDetailStore.LoadPlayoutConfigData({objectId, slug});
-      form.setFieldValue("playoutFormats", drm?.length ? drm : DEFAULT_PLAYOUT_FORMATS);
-    } finally {
-      setLoadingFormats(false);
+      ({drm: formats} = await streamDetailStore.FetchPlayoutConfigData({objectId}));
+    } catch(error) {
+      // eslint-disable-next-line no-console
+      console.error("Unable to load stream playback formats", error);
     }
+
+    if(!isCurrent()) { return; }
+    form.setFieldValue("playoutFormats", formats?.length ? formats : DEFAULT_PLAYOUT_FORMATS);
+    setLoadingFormats(false);
   };
 
   const form = useForm({

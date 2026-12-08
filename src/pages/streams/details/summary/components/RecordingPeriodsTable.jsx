@@ -303,7 +303,6 @@ const RecordingPeriodsTable = observer(({
         show={showCopyModal}
         close={close}
         objectId={objectId}
-        slug={slug}
         selectedPeriods={selectedRecords}
         supportsTimeRange={supportsTimeRange}
         retention={retention}
