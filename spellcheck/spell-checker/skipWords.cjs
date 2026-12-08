@@ -5,6 +5,7 @@ module.exports = [
   "24zm40",
   "8zm",
   "aac",
+  "abr",
   "acc",
   "accessor",
   "aes",
