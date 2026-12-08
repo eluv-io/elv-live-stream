@@ -70,6 +70,15 @@ describe("CopyToVod", () => {
     );
   });
 
+  it("passes the selected playout formats, and omits them when none are given", async () => {
+    const {store, mockClient} = makeCopyToVodStore();
+    await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: singlePeriod, playoutFormats: ["hls-clear", "hls-fairplay"]});
+    expect(mockClient.StreamCopyToVod.mock.calls[0][0].playoutFormats).toEqual(["hls-clear", "hls-fairplay"]);
+
+    await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: singlePeriod, playoutFormats: []});
+    expect(mockClient.StreamCopyToVod.mock.calls[1][0]).not.toHaveProperty("playoutFormats");
+  });
+
   it("sets recordingPeriod=null and startTime/endTime for multiple periods", async () => {
     const {store, mockClient} = makeCopyToVodStore();
     await store.CopyToVod({objectId: "iq__src", targetLibraryId: "tlib", selectedPeriods: multiPeriods});

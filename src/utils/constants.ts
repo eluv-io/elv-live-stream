@@ -55,6 +55,9 @@ export const PLAYOUT_FORMAT_OPTIONS = [
   // {value: "dash-playready-cenc", label: "Dash PlayReady"},
 ] as const;
 
+// New streams' playback formats; also the Copy to VoD fallback when a stream has none
+export const DEFAULT_PLAYOUT_FORMATS: PlayoutFormat[] = ["hls-clear", "dash-clear"];
+
 export const QUALITY_MAP = {
   DEGRADED: "degraded",
   SEVERE: "severe",
