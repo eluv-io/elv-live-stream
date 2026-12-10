@@ -5,6 +5,11 @@ declare module "@eluvio/elv-client-js/src/FrameClient" {
   }
 }
 
+declare module "@eluvio/elv-client-js/src/abr_profiles/playout_formats.js" {
+  const PlayoutFormats: Record<string, {drm: unknown; protocol: {type: string; [key: string]: unknown}}>;
+  export default PlayoutFormats;
+}
+
 declare module "@eluvio/elv-client-js/utilities/lib/helpers.js" {
   export function slugify(str: string): string;
 

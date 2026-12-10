@@ -24,6 +24,7 @@ import {ValidateTextField} from "@/utils/validators.ts";
 import SectionTitle from "@/components/section-title/SectionTitle.jsx";
 import StreamUrlSelector from "@/pages/create/stream-url-selector/StreamUrlSelector.jsx";
 import StreamQueryFields from "@/components/stream-query-fields/StreamQueryFields.jsx";
+import {DEFAULT_PLAYOUT_FORMATS} from "@/utils/constants";
 
 const PermissionSelector = observer(({form}) => {
   const permissionLevels = rootStore.client.permissionLevels;
@@ -111,7 +112,7 @@ const Create = observer(() => {
       libraryId: "",
       name: "",
       permission: "editable",
-      encryption: ["hls-clear", "dash-clear"],
+      encryption: DEFAULT_PLAYOUT_FORMATS,
       configProfile: "",
       date: null,
       node: "",
