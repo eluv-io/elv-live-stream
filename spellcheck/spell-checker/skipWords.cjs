@@ -78,6 +78,7 @@ module.exports = [
   "gzip",
   "hardcoded",
   "helvetica",
+  "hevc",
   "hls",
   "iat",
   "ilib",
