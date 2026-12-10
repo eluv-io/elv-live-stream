@@ -38,7 +38,7 @@ const KeyStatsSection = ({stream, status, loadingStatus}) => {
               {label: "Bitrate", value: VideoBitrateReadable(stream?.videoStreamProbe?.bit_rate)},
               {label: "Frame Rate", value: stream?.videoStreamProbe?.frame_rate ? `${stream?.videoStreamProbe?.frame_rate} fps` : ""},
               {label: "Resolution", value: ProbeResolution(stream?.videoStreamProbe)},
-              {label: "Codec", value: stream?.videoStreamProbe?.codec_name ? CODEC_TEXT[stream?.videoStreamProbe?.codec_name] : ""}
+              {label: "Codec", value: CODEC_TEXT[stream?.videoStreamProbe?.codec_name] ?? stream?.videoStreamProbe?.codec_name ?? ""}
             ]}
           />
           <SubDetailCard

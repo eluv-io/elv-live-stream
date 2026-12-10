@@ -150,6 +150,7 @@ export const STATUS_TEXT = {
 export const CODEC_TEXT = {
   h264: "H.264",
   h265: "H.265",
+  hevc: "H.265",
   mpeg2video: "MPEG-2"
 };
 
