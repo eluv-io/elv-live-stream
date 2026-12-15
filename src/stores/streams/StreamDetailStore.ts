@@ -21,11 +21,13 @@ type SummaryData = Pick<StreamMetadata,
   "videoStreamProbe" | "publishingVideo" | "publishingAudio" | "partTtl" | "persistent"
 > & ProbeData;
 
-// UI shape (camelCase), populated by LoadPlayoutConfigData.
+// UI shape (camelCase), returned by FetchPlayoutConfigData.
 type PlayoutConfigData = Pick<StreamMetadata,
-  "drm" | "dvrEnabled" | "dvrMaxDuration" | "dvrStartTime" |
+  "drm" | "dvrEnabled" | "dvrStartTime" |
   "forensicWatermark" | "imageWatermark" | "simpleWatermark" | "watermarkType"
->;
+> & {
+  dvrMaxDuration: string | null;
+};
 
 type RecordingConfigData = Pick<StreamMetadata, "connectionTimeout" | "persistent" | "reconnectionTimeout"> & ProbeData & {
   copyMpegTs: boolean;
@@ -337,69 +339,72 @@ class StreamDetailStore {
     }
   }
 
-  *LoadPlayoutConfigData({libraryId, objectId, slug}: {libraryId: string, objectId: string, slug: string}): Generator<any, Partial<PlayoutConfigData>> {
+  *LoadPlayoutConfigData({libraryId, objectId, slug}: {libraryId?: string, objectId: string, slug: string}): Generator<any, Partial<PlayoutConfigData>> {
     try {
-      if(!libraryId) {
-        libraryId = yield this.client.ContentObjectLibraryId({objectId});
-      }
-
-      // playoutFormatMeta is the fallback when the profile specifies no playout_formats.
-      const [liveRecordingMeta, liveRecordingConfigMeta, liveRecordingOverridesMeta, playoutFormatMeta] = yield Promise.all([
-        this.client.ContentObjectMetadata({
-          libraryId,
-          objectId,
-          metadataSubtree: "live_recording/playout_config"
-        }),
-        this.client.ContentObjectMetadata({
-          libraryId,
-          objectId,
-          metadataSubtree: "live_recording_config/playout_config"
-        }),
-        this.client.ContentObjectMetadata({
-          libraryId,
-          objectId,
-          metadataSubtree: "live_recording_overrides/playout_config"
-        }),
-        this.client.ContentObjectMetadata({
-          libraryId,
-          objectId,
-          metadataSubtree: "offerings/default/playout/playout_formats"
-        })
-      ]);
-
-      let drm = liveRecordingOverridesMeta?.playout_formats ?? liveRecordingConfigMeta?.playout_formats ?? liveRecordingMeta?.playout_formats ?? Object.keys(playoutFormatMeta ?? {});
-      // Playout formats must be an array of values from PLAYOUT_FORMAT_OPTIONS
-      if(!Array.isArray(drm)) {
-        drm = [];
-      }
-      const dvrEnabled = liveRecordingOverridesMeta?.dvr_enabled ?? liveRecordingConfigMeta?.dvr ?? liveRecordingMeta?.dvr_enabled;
-      const rawDvrMax = liveRecordingOverridesMeta?.dvr_max_duration ?? liveRecordingMeta?.dvr_max_duration;
-      const dvrMaxDuration = rawDvrMax === undefined ? null : rawDvrMax.toString();
-      const dvrStartTime = liveRecordingOverridesMeta?.dvr_start_time ?? liveRecordingMeta?.dvr_start_time;
-      const imageWatermark = liveRecordingOverridesMeta?.image_watermark ?? liveRecordingConfigMeta?.image_watermark ?? liveRecordingMeta?.image_watermark;
-      const forensicWatermark = liveRecordingOverridesMeta?.forensic_watermark ?? liveRecordingConfigMeta?.forensic_watermark ?? liveRecordingMeta?.forensic_watermark;
-      const simpleWatermark = liveRecordingOverridesMeta?.simple_watermark ?? liveRecordingConfigMeta?.simple_watermark ?? liveRecordingMeta?.simple_watermark;
-      const watermarkType = simpleWatermark ? "TEXT" : imageWatermark ? "IMAGE" : forensicWatermark ? "FORENSIC" : "";
-
-      const playoutData = {
-        drm,
-        dvrEnabled,
-        dvrMaxDuration,
-        dvrStartTime,
-        forensicWatermark,
-        imageWatermark,
-        simpleWatermark,
-        watermarkType
-      };
-
+      const playoutData: PlayoutConfigData = yield this.FetchPlayoutConfigData({libraryId, objectId});
       this.rootStore.streamStatusStore.SetStream({key: slug, value: playoutData});
-
       return playoutData;
     } catch(error) {
       // eslint-disable-next-line no-console
       console.error("Unable to load playout config data", error);
       return {};
     }
+  }
+
+  // Throws on failure, unlike LoadPlayoutConfigData
+  *FetchPlayoutConfigData({libraryId, objectId}: {libraryId?: string, objectId: string}): Generator<any, PlayoutConfigData> {
+    if(!libraryId) {
+      libraryId = yield this.client.ContentObjectLibraryId({objectId});
+    }
+
+    // playoutFormatMeta is the fallback when the profile specifies no playout_formats.
+    const [liveRecordingMeta, liveRecordingConfigMeta, liveRecordingOverridesMeta, playoutFormatMeta] = yield Promise.all([
+      this.client.ContentObjectMetadata({
+        libraryId,
+        objectId,
+        metadataSubtree: "live_recording/playout_config"
+      }),
+      this.client.ContentObjectMetadata({
+        libraryId,
+        objectId,
+        metadataSubtree: "live_recording_config/playout_config"
+      }),
+      this.client.ContentObjectMetadata({
+        libraryId,
+        objectId,
+        metadataSubtree: "live_recording_overrides/playout_config"
+      }),
+      this.client.ContentObjectMetadata({
+        libraryId,
+        objectId,
+        metadataSubtree: "offerings/default/playout/playout_formats"
+      })
+    ]);
+
+    let drm = liveRecordingOverridesMeta?.playout_formats ?? liveRecordingConfigMeta?.playout_formats ?? liveRecordingMeta?.playout_formats ?? Object.keys(playoutFormatMeta ?? {});
+    // Playout formats must be an array of values from PLAYOUT_FORMAT_OPTIONS
+    if(!Array.isArray(drm)) {
+      drm = [];
+    }
+    const dvrEnabled = liveRecordingOverridesMeta?.dvr_enabled ?? liveRecordingConfigMeta?.dvr ?? liveRecordingMeta?.dvr_enabled;
+    const rawDvrMax = liveRecordingOverridesMeta?.dvr_max_duration ?? liveRecordingMeta?.dvr_max_duration;
+    const dvrMaxDuration = rawDvrMax === undefined ? null : rawDvrMax.toString();
+    const dvrStartTime = liveRecordingOverridesMeta?.dvr_start_time ?? liveRecordingMeta?.dvr_start_time;
+    const imageWatermark = liveRecordingOverridesMeta?.image_watermark ?? liveRecordingConfigMeta?.image_watermark ?? liveRecordingMeta?.image_watermark;
+    const forensicWatermark = liveRecordingOverridesMeta?.forensic_watermark ?? liveRecordingConfigMeta?.forensic_watermark ?? liveRecordingMeta?.forensic_watermark;
+    const simpleWatermark = liveRecordingOverridesMeta?.simple_watermark ?? liveRecordingConfigMeta?.simple_watermark ?? liveRecordingMeta?.simple_watermark;
+    const watermarkType = simpleWatermark ? "TEXT" : imageWatermark ? "IMAGE" : forensicWatermark ? "FORENSIC" : "";
+
+    return {
+      drm,
+      dvrEnabled,
+      dvrMaxDuration,
+      dvrStartTime,
+      forensicWatermark,
+      imageWatermark,
+      simpleWatermark,
+      watermarkType
+    };
   }
 
   /**

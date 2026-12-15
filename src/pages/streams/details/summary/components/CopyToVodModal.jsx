@@ -9,19 +9,21 @@ import {
   Input,
   Loader,
   Modal,
+  MultiSelect,
   RangeSlider,
   Select, SimpleGrid,
   Stack,
   Text,
   TextInput
 } from "@mantine/core";
-import {recordingCopyStore, tenantStore} from "@/stores/index.ts";
+import {recordingCopyStore, streamDetailStore, tenantStore} from "@/stores/index.ts";
 import {isNotEmpty, useForm} from "@mantine/form";
 import {notifications} from "@mantine/notifications";
 import NotificationMessage from "@/components/notification-message/NotificationMessage.jsx";
 import {DateTimePicker} from "@mantine/dates";
 import dayjs from "dayjs";
 import {FormatTime as FormatElapsed} from "@/utils/formatters.ts";
+import {DEFAULT_PLAYOUT_FORMATS, PLAYOUT_FORMAT_OPTIONS} from "@/utils/constants";
 
 const FormatTime = (epochSec) => Number.isFinite(epochSec) && epochSec ? dayjs(epochSec * 1000).format("YYYY-MM-DD HH:mm:ss") : "";
 const DISPLAY_FORMAT = "MMM D, YYYY, HH:mm:ss";
@@ -45,6 +47,8 @@ const CopyToVodModal = observer(({
   const [error, setError] = useState();
   const [loadingLibraries, setLoadingLibraries] = useState(false);
   const [loadingGroups, setLoadingGroups] = useState(false);
+  const [loadingFormats, setLoadingFormats] = useState(false);
+  const formatsRequestRef = useRef(0);
   const [submitting, setSubmitting] = useState(false);
 
   const SetBusy = (busy) => {
@@ -249,8 +253,32 @@ const CopyToVodModal = observer(({
       if(tenantStore.accessGroups) { SetDefaultGroup(); }
       form.setFieldValue("startTime", FormatTime(floor));
       form.setFieldValue("endTime", streamIsLive ? FormatTime(max) : "");
+      LoadPlayoutFormats();
+    } else {
+      // Invalidate any in-flight formats request
+      formatsRequestRef.current++;
     }
   }, [show]);
+
+  // Defaults to the stream's formats, else (including on a failed read) the new-stream default
+  const LoadPlayoutFormats = async() => {
+    const requestId = ++formatsRequestRef.current;
+    const isCurrent = () => requestId === formatsRequestRef.current;
+
+    setLoadingFormats(true);
+
+    let formats = [];
+    try {
+      ({drm: formats} = await streamDetailStore.FetchPlayoutConfigData({objectId}));
+    } catch(error) {
+      // eslint-disable-next-line no-console
+      console.error("Unable to load stream playback formats", error);
+    }
+
+    if(!isCurrent()) { return; }
+    form.setFieldValue("playoutFormats", formats?.length ? formats : DEFAULT_PLAYOUT_FORMATS);
+    setLoadingFormats(false);
+  };
 
   const form = useForm({
     mode: "uncontrolled",
@@ -259,9 +287,11 @@ const CopyToVodModal = observer(({
       libraryId: "",
       accessGroup: "",
       startTime: "",
-      endTime: ""
+      endTime: "",
+      playoutFormats: []
     },
     validate: {
+      playoutFormats: value => value?.length ? null : "Select at least one playback format",
       libraryId: isNotEmpty("Name is required"),
       title: isNotEmpty("Title is required"),
       endTime: (value, values) => {
@@ -281,7 +311,7 @@ const CopyToVodModal = observer(({
       setError(undefined);
       SetBusy(true);
 
-      const {title, libraryId, accessGroup, startTime, endTime} = form.getValues();
+      const {title, libraryId, accessGroup, startTime, endTime, playoutFormats} = form.getValues();
 
       const response = await recordingCopyStore.CopyToVod({
         objectId,
@@ -289,6 +319,7 @@ const CopyToVodModal = observer(({
         accessGroup: accessGroup,
         selectedPeriods,
         title,
+        playoutFormats,
         // Blank inputs mean the full range; the store derives them from the periods
         startTime: !supportsTimeRange ? undefined :
           startTime ? ToIso(startTime) :
@@ -392,6 +423,21 @@ const CopyToVodModal = observer(({
             key={form.key("title")}
             {...form.getInputProps("title")}
           />
+
+          {
+            loadingFormats ?
+              <Box><Loader /></Box> :
+              <MultiSelect
+                label="Playback Formats"
+                description="Select a playback encryption option. Enable Clear or Digital Rights Management (DRM) copy protection during playback."
+                data={PLAYOUT_FORMAT_OPTIONS}
+                placeholder="Select DRM"
+                required={true}
+                clearable
+                key={form.key("playoutFormats")}
+                {...form.getInputProps("playoutFormats")}
+              />
+          }
 
           <Divider c="elv-gray.2" />
 

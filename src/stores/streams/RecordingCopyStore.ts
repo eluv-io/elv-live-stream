@@ -1,7 +1,7 @@
 // Live recording copies (VoD copies of a stream's recording periods): list, rename, delete, and CopyToVod.
 import {makeAutoObservable} from "mobx";
 import {FinalizeContentObjectResponse, RecordingPeriod} from "@/utils/stream/stream";
-import {type StreamStatus} from "@/utils/constants";
+import {type PlayoutFormat, type StreamStatus} from "@/utils/constants";
 import type RootStore from "@/stores/RootStore";
 import {CopyToVodRange, SupportsTimeRange} from "@/stores/lib/recordingCopy";
 
@@ -23,6 +23,7 @@ interface CopyToVodParams {
   title?: string;
   startTime?: string;
   endTime?: string;
+  playoutFormats?: PlayoutFormat[];
 }
 
 class RecordingCopyStore {
@@ -291,7 +292,8 @@ class RecordingCopyStore {
     selectedPeriods=[],
     title,
     startTime,
-    endTime
+    endTime,
+    playoutFormats
   }: CopyToVodParams): Generator<any, StreamStatus> {
     const now = Date.now();
     // Resolved first so a bad time fails before anything is created
@@ -323,6 +325,7 @@ class RecordingCopyStore {
       name: objectId,
       targetObjectId,
       ...selection,
+      ...(playoutFormats?.length ? {playoutFormats} : {}),
       fcTimeout: 900
     });
 

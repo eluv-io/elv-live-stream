@@ -43,6 +43,7 @@ export const DEFAULT_WATERMARK_IMAGE = {
   "wm_enabled": true
 };
 
+// Must match elv-client-js src/abr_profiles/playout_formats.js (enforced by constants.test.ts)
 export const PLAYOUT_FORMAT_OPTIONS = [
   {value: "hls-clear", label: "HLS Clear"},
   {value: "hls-aes128", label: "HLS AES-128"},
@@ -54,6 +55,9 @@ export const PLAYOUT_FORMAT_OPTIONS = [
   {value: "dash-widevine", label: "Dash Widevine"},
   // {value: "dash-playready-cenc", label: "Dash PlayReady"},
 ] as const;
+
+// New streams' playback formats; also the Copy to VoD fallback when a stream has none
+export const DEFAULT_PLAYOUT_FORMATS: PlayoutFormat[] = ["hls-clear", "dash-clear"];
 
 export const QUALITY_MAP = {
   DEGRADED: "degraded",
