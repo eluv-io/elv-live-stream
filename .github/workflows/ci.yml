@@ -24,7 +24,7 @@ jobs:
           cache: npm
 
       # Match the npm that wrote package-lock.json; other npm versions disagree on its optional deps.
-      - run: npm install -g npm@11.6.2
+      - run: npm install -g npm@12.2.3
 
       # dash.js fork is pinned via git+ssh; runners have no SSH key.
       - run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
