@@ -2,11 +2,12 @@ import {useEffect, useRef} from "react";
 import {useLocation} from "react-router-dom";
 import {outputStore, streamStatusStore} from "@/stores/index.ts";
 import {observer} from "mobx-react-lite";
+import {IsStreamStatusPath} from "@/components/status-freshness/statusFreshness.js";
 
-// Pages that skip the stream status poll. Outputs shows input.status from its last OutputsList load instead.
-const NO_STREAM_STATUS_PATHS = /^\/(outputs(\/[^/]+)?|settings)\/?$/;
 // Pages that skip the output state poll.
 const NO_OUTPUT_STATE_PATHS = /^\/settings\/?$/;
+const POLL_INTERVAL_MS = 60000;
+const CLOCK_TICK_MS = 15000;
 
 const DataWrapper = observer(({children}) => {
   const {pathname} = useLocation();
@@ -25,7 +26,7 @@ const DataWrapper = observer(({children}) => {
     // the timer-driven refresh stopped updating while the initial load was fine.
     // The full list/config reload still happens on page mount and manual refresh.
     const Poll = async () => {
-      if(!NO_STREAM_STATUS_PATHS.test(pathnameRef.current)) {
+      if(IsStreamStatusPath(pathnameRef.current)) {
         try {
           await streamStatusStore.LoadAllStreamsStatus();
         } catch(error) {
@@ -50,17 +51,48 @@ const DataWrapper = observer(({children}) => {
     const Schedule = async () => {
       await Poll();
       if(!canceled) {
-        timeoutId = setTimeout(Schedule, 60000);
+        timeoutId = setTimeout(Schedule, POLL_INTERVAL_MS);
       }
     };
 
     void Schedule();
 
+    const clockId = setInterval(() => streamStatusStore.SetNow(), CLOCK_TICK_MS);
+
+    // Background tabs throttle timers; catch up on return.
+    const PollOnVisible = () => {
+      if(document.visibilityState === "visible") {
+        streamStatusStore.SetNow();
+        void Poll();
+      }
+    };
+    const HandleOffline = () => streamStatusStore.SetOffline(true);
+    const HandleOnline = () => {
+      streamStatusStore.SetOffline(false);
+      void Poll();
+    };
+
+    streamStatusStore.SetOffline(typeof navigator !== "undefined" && navigator.onLine === false);
+    document.addEventListener("visibilitychange", PollOnVisible);
+    window.addEventListener("offline", HandleOffline);
+    window.addEventListener("online", HandleOnline);
+
     return () => {
       canceled = true;
       clearTimeout(timeoutId);
+      clearInterval(clockId);
+      document.removeEventListener("visibilitychange", PollOnVisible);
+      window.removeEventListener("offline", HandleOffline);
+      window.removeEventListener("online", HandleOnline);
     };
   }, []);
+
+  // Status isn't polled on Outputs/Settings; catch up on return.
+  useEffect(() => {
+    if(IsStreamStatusPath(pathname) && streamStatusStore.isStatusStale) {
+      void streamStatusStore.LoadAllStreamsStatus();
+    }
+  }, [pathname]);
 
   return children;
 });
