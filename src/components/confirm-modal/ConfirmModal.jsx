@@ -1,6 +1,7 @@
 import {useEffect, useState} from "react";
 import {observer} from "mobx-react-lite";
-import {Box, Button, Checkbox, Flex, Grid, List, Loader, Modal, Text} from "@mantine/core";
+import {Alert, Box, Button, Checkbox, Flex, Grid, List, Loader, Modal, Text} from "@mantine/core";
+import {IconAlertTriangle} from "@tabler/icons-react";
 import AlertMessage from "@/components/alert-message/AlertMessage.jsx";
 
 const ConfirmModal = observer(({
@@ -20,6 +21,8 @@ const ConfirmModal = observer(({
   OnIncludeDependentsChange,
   cancelText="Cancel",
   confirmText="Confirm",
+  blockedMessage,
+  blockedAction,
   // danger=false
 }) => {
   const [loading, setLoading] = useState(false);
@@ -120,6 +123,21 @@ const ConfirmModal = observer(({
           </List>
         }
         {
+          blockedMessage &&
+          <Alert
+            mt={16}
+            color="orange"
+            variant="light"
+            icon={<IconAlertTriangle size={18} />}
+            data-testid="confirm-modal-blocked"
+          >
+            <Flex align="center" justify="space-between" gap={12}>
+              <Text fz="sm">{blockedMessage}</Text>
+              {blockedAction}
+            </Flex>
+          </Alert>
+        }
+        {
           loading && loadingText ?
             loadingText : null
         }
@@ -139,7 +157,7 @@ const ConfirmModal = observer(({
           {cancelText}
         </Button>
         <Button
-          disabled={loading || dependentsLoading}
+          disabled={loading || dependentsLoading || !!blockedMessage}
           variant="filled"
           loading={loading}
           onClick={async () => {
