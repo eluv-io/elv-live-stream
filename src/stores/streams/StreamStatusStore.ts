@@ -19,6 +19,15 @@ type StreamMap = Record<string, StreamInfo>;
 type LocalState = Awaited<ReturnType<StreamStatusStore["_ReadLocalState"]>>;
 
 const STREAM_STATUS_TIMEOUT_MS = 10000;
+// About three missed 60s polls.
+export const STATUS_STALE_MS = 3 * 60 * 1000;
+// Re-read classified content-group streams this often, to catch changes made elsewhere.
+const RECHECK_ALL_MS = 5 * 60 * 1000;
+
+interface StatusPassStats {
+  attempted: number;
+  failed: number;
+}
 
 class StreamStatusStore {
   streams: StreamMap;
@@ -32,12 +41,52 @@ class StreamStatusStore {
   _streamListEpoch = 0;
   // Local reads from the latest classify pass, so the follow-up poll skips a second metadata read.
   _localStates = new Map<string, LocalState>();
+  // Set by a full poll where most checks succeeded.
+  lastStatusRefreshAt: number | null = null;
+  // Ticked by DataWrapper so staleness is reactive.
+  now = Date.now();
+  offline = false;
+  // Age baseline until the first refresh.
+  _statusTrackingStartedAt = Date.now();
+  _lastFullClassifyAt = Date.now();
   rootStore: RootStore;
 
   constructor(rootStore: RootStore) {
     this.rootStore = rootStore;
 
-    makeAutoObservable(this, {_streamListEpoch: false, _localStates: false}, {autoBind: true});
+    makeAutoObservable(this, {
+      _streamListEpoch: false,
+      _localStates: false,
+      _statusTrackingStartedAt: false,
+      _lastFullClassifyAt: false
+    }, {autoBind: true});
+  }
+
+  get statusAgeMs(): number {
+    return Math.max(0, this.now - (this.lastStatusRefreshAt ?? this._statusTrackingStartedAt));
+  }
+
+  get isStatusStale(): boolean {
+    return this.offline || this.statusAgeMs > STATUS_STALE_MS;
+  }
+
+  SetNow(now = Date.now()) {
+    this.now = now;
+  }
+
+  SetOffline(offline: boolean) {
+    this.offline = offline;
+  }
+
+  _MarkStatusRefreshed() {
+    this.lastStatusRefreshAt = Date.now();
+    this.now = this.lastStatusRefreshAt;
+  }
+
+  /** Full pass that also re-reads every stream's metadata. */
+  *RefreshStatus(): Generator<any, void> {
+    this._lastFullClassifyAt = 0;
+    yield this.LoadAllStreamsStatus(true);
   }
 
   get client() {
@@ -69,7 +118,11 @@ class StreamStatusStore {
   _ReplaceStreams = ({streams, append=false}: {streams: StreamMap, append?: boolean}) => {
     this.streams = streams;
     // Stop any in-flight status/classify pass over the previous list.
-    if(!append) { this._streamListEpoch++; }
+    if(!append) {
+      this._streamListEpoch++;
+      // Fresh query state counts as a full classify.
+      this._lastFullClassifyAt = Date.now();
+    }
     // Drop active slugs for streams no longer listed.
     this.activeStreamSlugs.forEach(slug => {
       if(!this.streams[slug]) { this.activeStreamSlugs.delete(slug); }
@@ -94,7 +147,7 @@ class StreamStatusStore {
    * Local state for an object. A content-group stream's first read uses the state cached from the tenant
    * query; every other read (later polls, legacy list, objects outside the map) reads metadata.
    */
-  async _ReadLocalState({objectId, libraryId}: {objectId: string, libraryId?: string}): Promise<{
+  async _ReadLocalState({objectId, libraryId, fresh=false}: {objectId: string, libraryId?: string, fresh?: boolean}): Promise<{
     libraryId: string,
     mainMeta?: Record<string, any>,
     state?: StreamStatus,
@@ -103,7 +156,7 @@ class StreamStatusStore {
     const stream = this._StreamByObjectId(objectId);
     libraryId = libraryId || stream?.libraryId || await this.client.ContentObjectLibraryId({objectId});
 
-    if(stream?.queryMainMeta) {
+    if(stream?.queryMainMeta && !fresh) {
       const mainMeta = stream.queryMainMeta;
       // First read only - the query data goes stale after start/stop, so later reads hit the fabric.
       this.SetStream({key: stream.slug, value: {queryMainMeta: undefined}});
@@ -120,7 +173,12 @@ class StreamStatusStore {
   }
 
   /** Classify streams from local metadata. Returns the slugs to poll. */
-  *_ClassifyStreams({slugs, listEpoch}: {slugs: string[], listEpoch?: number}): Generator<any, string[]> {
+  *_ClassifyStreams({slugs, listEpoch, recheckAll=false, stats}: {
+    slugs: string[],
+    listEpoch?: number,
+    recheckAll?: boolean,
+    stats?: StatusPassStats
+  }): Generator<any, string[]> {
     yield this.client.utils.LimitedMap(
       15,
       slugs,
@@ -133,11 +191,15 @@ class StreamStatusStore {
         // Content-group streams are classified once from the tenant query; later passes keep that
         // classification (active ones keep polling StreamStatus) rather than re-reading metadata.
         if(
+          !recheckAll &&
           this.rootStore.settingsStore.useContentGroup &&
           !stream.queryMainMeta &&
           (stream.status || this.activeStreamSlugs.has(slug))
         ) { return; }
 
+        // Cached query reads aren't fabric checks.
+        const fromQuery = !!stream.queryMainMeta;
+        if(stats && !fromQuery) { stats.attempted++; }
         try {
           const localState = await this._ReadLocalState({
             objectId: stream.objectId,
@@ -152,6 +214,7 @@ class StreamStatusStore {
 
           this._SetStreamActive({slug, active: !!localState.edgeWriteToken, state: localState.state});
         } catch(error) {
+          if(stats && !fromQuery) { stats.failed++; }
           // eslint-disable-next-line no-console
           console.error(`Unable to classify stream ${slug}`, error);
         }
@@ -168,20 +231,23 @@ class StreamStatusStore {
     update=false,
     localState,
     includeRecordingInfo=false,
-    includeParams=false
+    includeParams=false,
+    fresh=false
   }: {
     objectId: string,
     slug?: string,
     update?: boolean,
     localState?: LocalState,
     includeRecordingInfo?: boolean,
-    includeParams?: boolean
+    includeParams?: boolean,
+    // Bypass cached query state.
+    fresh?: boolean
   }): Generator<any, void | {}> {
     let response: any;
     const listEpoch = this._streamListEpoch;
     try {
       response = yield WithTimeout(
-        this._FetchStatus({objectId, localState, includeRecordingInfo, includeParams}),
+        this._FetchStatus({objectId, localState, includeRecordingInfo, includeParams, fresh}),
         STREAM_STATUS_TIMEOUT_MS,
         `StreamStatus(${objectId})`
       );
@@ -215,13 +281,14 @@ class StreamStatusStore {
     return response;
   }
 
-  async _FetchStatus({objectId, localState, includeRecordingInfo, includeParams}: {
+  async _FetchStatus({objectId, localState, includeRecordingInfo, includeParams, fresh=false}: {
     objectId: string,
     localState?: LocalState,
     includeRecordingInfo: boolean,
-    includeParams: boolean
+    includeParams: boolean,
+    fresh?: boolean
   }): Promise<any> {
-    const {libraryId, mainMeta} = localState ?? await this._ReadLocalState({objectId});
+    const {libraryId, mainMeta} = localState ?? await this._ReadLocalState({objectId, fresh});
 
     // With mainMeta, StreamStatus resolves unconfigured/uninitialized/inactive without a fabric call.
     // mainMeta may be an observable proxy, which FrameClient's postMessage can't clone.
@@ -237,16 +304,20 @@ class StreamStatusStore {
 
     // Snapshot the list generation - bail if `streams` is replaced mid-run.
     const listEpoch = this._streamListEpoch;
+    const fullPass = slugs === null;
+    const stats: StatusPassStats = {attempted: 0, failed: 0};
 
     try {
       this.loadingStatus = true;
 
       const targetSlugs = slugs ?? Object.keys(this.streams || {});
+      const recheckAll = fullPass && Date.now() - this._lastFullClassifyAt >= RECHECK_ALL_MS;
 
       // Cheap pass: resolve inactive states locally, narrow the poll to active streams.
-      const activeSlugs: string[] = yield this._ClassifyStreams({slugs: targetSlugs, listEpoch});
+      const activeSlugs: string[] = yield this._ClassifyStreams({slugs: targetSlugs, listEpoch, recheckAll, stats});
 
       if(listEpoch !== this._streamListEpoch) { return; }
+      if(recheckAll) { this._lastFullClassifyAt = Date.now(); }
 
       yield this.client.utils.LimitedMap(
         15,
@@ -255,19 +326,27 @@ class StreamStatusStore {
           if(listEpoch !== this._streamListEpoch) { return; }
           const streamMeta = this.streams?.[slug];
           if(!streamMeta) { return; }
+          stats.attempted++;
           try {
-            await this.CheckStatus({
+            const response = await this.CheckStatus({
               objectId: streamMeta.objectId,
               slug,
               update: true,
               localState: this._localStates.get(slug)
-            });
+            }) as {state?: string} | undefined;
+            if(!response?.state) { stats.failed++; }
           } catch(error) {
+            stats.failed++;
             // eslint-disable-next-line no-console
             console.error(`Skipping status for ${this.streams?.[slug].objectId || slug}.`, error);
           }
         }
       );
+
+      // A page-scoped pass doesn't count; a few failing streams don't make the view stale.
+      if(fullPass && listEpoch === this._streamListEpoch && stats.failed * 2 <= stats.attempted) {
+        this._MarkStatusRefreshed();
+      }
     } catch(error) {
       // eslint-disable-next-line no-console
       console.error(error);
@@ -284,33 +363,33 @@ class StreamStatusStore {
     objectId=this.streams[slug]?.objectId,
     start=false
   }: {slug?: string, objectId?: string, start?: boolean}): Generator<any, void> {
-    const libraryId = yield this.client.ContentObjectLibraryId({objectId});
+    const response = yield this.CheckStatus({objectId, slug, update: true, fresh: true});
+    const state = response?.state;
 
-    const response = yield this.CheckStatus({objectId});
-    switch(response.state) {
+    if(!state) {
+      throw Error("Unable to verify the stream's current status. The stream was not started.");
+    }
+
+    switch(state) {
       case "unconfigured":
       case "uninitialized":
         throw Error("Stream not ready to start");
       case "starting":
       case "running":
       case "stalled":
-        return;
+        throw Error(`Stream is already ${state}. Its status has been refreshed.`);
+      case "unreachable":
+        throw Error("Ingest node is unreachable, so the stream's current status can't be verified. The stream was not started.");
     }
 
-    const edgeWriteToken = response.edgeWriteToken;
-
-    let tokenMeta;
-
-    if(edgeWriteToken) {
-      tokenMeta = yield this.client.ContentObjectMetadata({
-        libraryId,
-        objectId,
-        metadataSubtree: "live_recording/status/edge_write_token"
-      });
-    }
-
-    if(!tokenMeta || tokenMeta !== edgeWriteToken) {
-      yield this.client.StreamStartRecording({name: objectId, start});
+    if(response.edgeWriteToken) {
+      // A new token would orphan a possibly-live session.
+      if(state !== "stopped") {
+        throw Error(`Stream has an edge write token in an unexpected state (${state}). The stream was not started.`);
+      }
+    } else {
+      const startResponse = yield this.client.StreamStartRecording({name: objectId, start});
+      if(startResponse?.error) { throw Error(startResponse.error); }
     }
 
     // Write token exists now - start polling immediately.

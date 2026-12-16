@@ -26,6 +26,7 @@ interface BatchSummary {
 
 interface ModalDataProps {
   objectId: string | null;
+  op?: StreamOp;
   show?: boolean;
   title: string;
   message: string;
@@ -91,6 +92,8 @@ interface SetModalParams {
   Callback?: () => void | Promise<void>;
   notifications?: NotificationSystem;
 }
+
+const LIVE_OPS: StreamOp[] = ["START", "STOP", "RESTART", "DEACTIVATE"];
 
 const BATCH_READY_STATUSES: Record<BatchOp, BatchActionProps> = {
   START: {statuses: [STATUS_MAP.INACTIVE, STATUS_MAP.STOPPED], skipLabel: "already active or not configured"},
@@ -161,11 +164,10 @@ class StreamModalStore {
       title: "Stop Stream Confirmation",
       message: "Are you sure you want to stop the stream? Once stopped, viewers will be disconnected, and the stream cannot be resumed. You can start a new session later if needed.",
       confirmText: "Stop Stream",
-      Method: ({objectId, slug}) => this.rootStore.streamStatusStore.OperateLRO({
-        objectId,
-        slug,
-        operation: "STOP"
-      }),
+      Method: async({objectId, slug}) => {
+        await this.VerifyStillReady({objectId, slug, op: "STOP"});
+        return this.rootStore.streamStatusStore.OperateLRO({objectId, slug, operation: "STOP"});
+      },
       notification: () => ({
         success: {title: "Stopped Stream", message: "Stream was successfully stopped"},
         error: {title: "Error", message: "Unable to stop stream"}
@@ -180,10 +182,10 @@ class StreamModalStore {
       title: "Restart Recording Confirmation",
       message: "Are you sure you want to restart the recording? The current recording session will be stopped and a new one started with a new edge write token.",
       confirmText: "Restart Recording",
-      Method: ({objectId, slug}) => this.rootStore.streamStatusStore.RestartRecording({
-        objectId,
-        slug
-      }),
+      Method: async({objectId, slug}) => {
+        await this.VerifyStillReady({objectId, slug, op: "RESTART"});
+        return this.rootStore.streamStatusStore.RestartRecording({objectId, slug});
+      },
       notification: () => ({
         success: {title: "Restarted Recording", message: "Stream recording was successfully restarted"},
         error: {title: "Error", message: "Unable to restart stream recording"}
@@ -198,10 +200,10 @@ class StreamModalStore {
       title: "Deactivate Stream Confirmation",
       message: "Are you sure you want to deactivate the stream?",
       confirmText: "Deactivate Stream",
-      Method: ({objectId, slug}) => this.rootStore.streamStatusStore.DeactivateStream({
-        objectId,
-        slug
-      }),
+      Method: async({objectId, slug}) => {
+        await this.VerifyStillReady({objectId, slug, op: "DEACTIVATE"});
+        return this.rootStore.streamStatusStore.DeactivateStream({objectId, slug});
+      },
       notification: () => ({
         success: {title: "Deactivated Stream", message: "Stream was successfully deactivated"},
         error: {title: "Error", message: "Unable to deactivate stream"}
@@ -243,7 +245,33 @@ class StreamModalStore {
     }, {autoBind: true});
   }
 
-*HandleStreamAction({records, op, Callback, notifications}: HandleStreamActionParams) {
+  get staleStatusBlocked(): boolean {
+    return LIVE_OPS.includes(this.modalData.op) && this.rootStore.streamStatusStore.isStatusStale;
+  }
+
+  AssertStatusFresh(op: StreamOp) {
+    if(LIVE_OPS.includes(op) && this.rootStore.streamStatusStore.isStatusStale) {
+      throw Error("Stream status is out of date. Refresh status before starting or stopping streams.");
+    }
+  }
+
+  /** Throws if the stream's fresh status no longer fits the op. */
+  *VerifyStillReady({objectId, slug, op}: {objectId: string, slug?: string, op: BatchOp}): Generator<any, void> {
+    const response = yield this.rootStore.streamStatusStore.CheckStatus({objectId, slug, update: true, fresh: true});
+    const state = response?.state;
+
+    if(!state) {
+      throw Error("Unable to verify the stream's current status. No action was taken.");
+    }
+
+    if(!BATCH_READY_STATUSES[op].statuses.includes(state)) {
+      throw Error(`Stream status has changed to "${state}". Review it before retrying.`);
+    }
+  }
+
+  *HandleStreamAction({records, op, Callback, notifications}: HandleStreamActionParams) {
+    this.AssertStatusFresh(op);
+
     const {Method, errorMessage, batchNotification, notification} = this.OP_MAP[op];
     const isBatch = records.length > 1;
     const notif = isBatch ? batchNotification(records.length) : notification({objectId: records[0]?.objectId});
@@ -319,6 +347,7 @@ class StreamModalStore {
         customMessage: data.customMessage
       }),
       ...data,
+      op,
       detailData: {
         id: data.objectId,
         idKey: "Stream ID:",
@@ -326,6 +355,8 @@ class StreamModalStore {
         nameKey: "Stream Name:"
       },
       ConfirmCallback: async() => {
+        // Here too: dependents start in parallel with HandleStreamAction.
+        this.AssertStatusFresh(op);
         const dependentIds = await this.FetchReadyDependentIds(op);
         const parent = this.HandleStreamAction({
           records: [{objectId: data.objectId, slug}],
@@ -423,6 +454,7 @@ class StreamModalStore {
 
     this.modalData = {
       ...this.modalData,
+      op,
       title,
       message,
       confirmText,
@@ -446,6 +478,7 @@ class StreamModalStore {
     setTimeout(() => {
       this.modalData = {
         objectId: null,
+        op: undefined,
         title: "",
         message: "",
         name: "",
