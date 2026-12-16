@@ -102,7 +102,7 @@ const StreamDetailsPage = observer(() => {
     setCheckVersion(prev => prev + 1);
     GetStatus();
     // A single-stream check doesn't clear the stale state.
-    streamStatusStore.LoadAllStreamsStatus(true);
+    streamStatusStore.RefreshStatus();
     LoadEdgeWriteTokenMeta();
     tenantStore.LoadAccessGroups({force: true});
   }, [GetStatus, LoadEdgeWriteTokenMeta]);
