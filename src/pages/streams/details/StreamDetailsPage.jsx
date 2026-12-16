@@ -18,6 +18,7 @@ import RecordingPanel from "@/pages/streams/details/recording/RecordingPanel.jsx
 import PlayoutPanel from "@/pages/streams/details/playout/PlayoutPanel.jsx";
 import TransportStreamPanel from "@/pages/streams/details/transport-stream/TransportStreamPanel.jsx";
 import ErrorLogModal from "@/components/modals/ErrorLogModal.jsx";
+import StatusFreshness from "@/components/status-freshness/StatusFreshness.jsx";
 
 const DETAILS_TABS = [
   {label: "Summary", value: "status", Component: SummaryPanel},
@@ -100,6 +101,8 @@ const StreamDetailsPage = observer(() => {
   const Refresh = useCallback(() => {
     setCheckVersion(prev => prev + 1);
     GetStatus();
+    // A single-stream check doesn't clear the stale state.
+    streamStatusStore.LoadAllStreamsStatus(true);
     LoadEdgeWriteTokenMeta();
     tenantStore.LoadAccessGroups({force: true});
   }, [GetStatus, LoadEdgeWriteTokenMeta]);
@@ -210,20 +213,23 @@ const StreamDetailsPage = observer(() => {
       }
       subtitle={stream.objectId}
       subtitleRightSection={
-        <ActionIcon
-          variant="subtle"
-          color="gray.6"
-          title="Open in Fabric Browser"
-          size={22}
-          onClick={() => {
-            rootStore.OpenInFabricBrowser({
-              libraryId: stream.libraryId,
-              objectId: stream.objectId
-            });
-          }}
-        >
-          <IconExternalLink />
-        </ActionIcon>
+        <>
+          <ActionIcon
+            variant="subtle"
+            color="gray.6"
+            title="Open in Fabric Browser"
+            size={22}
+            onClick={() => {
+              rootStore.OpenInFabricBrowser({
+                libraryId: stream.libraryId,
+                objectId: stream.objectId
+              });
+            }}
+          >
+            <IconExternalLink />
+          </ActionIcon>
+          <StatusFreshness />
+        </>
       }
       actions={actions}
     >
