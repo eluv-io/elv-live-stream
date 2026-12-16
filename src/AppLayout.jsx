@@ -1,7 +1,7 @@
 import {Suspense} from "react";
 import {observer} from "mobx-react-lite";
 import {Outlet} from "react-router-dom";
-import {AppShell, Flex, Loader} from "@mantine/core";
+import {AppShell, Button, Flex, Loader} from "@mantine/core";
 import {Notifications} from "@mantine/notifications";
 import {rootStore} from "@/stores/index.ts";
 import LeftNavigation from "@/components/left-navigation/LeftNavigation.jsx";
@@ -39,6 +39,25 @@ const AppLayout = observer(() => {
           }
           <ConfirmModal
             {...rootStore.streamModalStore.modalData}
+            blockedMessage={
+              rootStore.streamModalStore.staleStatusBlocked ?
+                (rootStore.streamStatusStore.offline ?
+                  "You're offline, so stream status can't be verified." :
+                  "Stream status is out of date. Refresh status before continuing.") :
+                undefined
+            }
+            blockedAction={
+              <Button
+                size="xs"
+                variant="outline"
+                color="orange"
+                loading={rootStore.streamStatusStore.loadingStatus}
+                disabled={rootStore.streamStatusStore.offline}
+                onClick={() => rootStore.streamStatusStore.RefreshStatus()}
+              >
+                Refresh status
+              </Button>
+            }
           />
           <OutputModals />
         </DataWrapper>

@@ -8,7 +8,7 @@ vi.mock("mobx", async () => ({
 
 vi.mock("@/stores", () => ({}));
 
-import StreamStatusStore from "@/stores/streams/StreamStatusStore";
+import StreamStatusStore, {STATUS_STALE_MS} from "@/stores/streams/StreamStatusStore";
 import {STATUS_MAP} from "@/utils/constants";
 import {LocalStateFromMeta} from "@/stores/lib/tenantContent";
 
@@ -166,6 +166,72 @@ describe("StreamStatusStore.LoadAllStreamsStatus", () => {
   });
 });
 
+describe("StreamStatusStore.LoadAllStreamsStatus - overlapping passes", () => {
+  const Setup = () => {
+    const streams = {live: {slug: "live", objectId: "iq__l", libraryId: "l"}};
+    const {store, mockClient} = makeStore({streams, meta: {iq__l: streamMeta({token: "t"})}, statusState: "running"});
+    const releases: Array<() => void> = [];
+    mockClient.StreamStatus.mockImplementation(() => new Promise(res => { releases.push(() => res({state: "running"})); }));
+    const Flush = () => new Promise(res => setTimeout(res, 0));
+    return {store, mockClient, releases, Flush};
+  };
+
+  it("a forced pass waits for the in-flight one, and loading stays on until both finish", async () => {
+    const {store, mockClient, releases, Flush} = Setup();
+
+    const first = store.LoadAllStreamsStatus();
+    await Flush();
+    const forced = store.LoadAllStreamsStatus(true);
+    await Flush();
+    expect(mockClient.StreamStatus).toHaveBeenCalledTimes(1);
+
+    releases[0]();
+    await first;
+    expect(store.loadingStatus).toBe(true);
+    expect(store.lastStatusRefreshAt).not.toBeNull();
+
+    await Flush();
+    expect(mockClient.StreamStatus).toHaveBeenCalledTimes(2);
+    releases[1]();
+    await forced;
+    expect(store.loadingStatus).toBe(false);
+  });
+
+  it("an unforced call joins the in-flight pass; forced calls share one follow-up", async () => {
+    const {store, mockClient, releases, Flush} = Setup();
+
+    const first = store.LoadAllStreamsStatus();
+    expect(store.LoadAllStreamsStatus()).toBe(first);
+    const forcedA = store.LoadAllStreamsStatus(true);
+    const forcedB = store.LoadAllStreamsStatus(true);
+    expect(forcedB).toBe(forcedA);
+
+    await Flush();
+    releases[0]();
+    await first;
+    await Flush();
+    releases[1]();
+    await forcedA;
+
+    expect(mockClient.StreamStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("a page-scoped pass doesn't clear loading while a full pass runs", async () => {
+    const {store, releases, Flush} = Setup();
+
+    const full = store.LoadAllStreamsStatus();
+    const scoped = store.LoadAllStreamsStatus(true, ["live"]);
+    await Flush();
+    releases[1]();
+    await scoped;
+    expect(store.loadingStatus).toBe(true);
+
+    releases[0]();
+    await full;
+    expect(store.loadingStatus).toBe(false);
+  });
+});
+
 describe("StreamStatusStore.CheckStatus", () => {
   it("doesn't recreate a stream dropped by a list replace while its status was in flight", async () => {
     const streams = {
@@ -275,5 +341,133 @@ describe("StreamStatusStore active-set maintenance", () => {
 
     expect(store.streams.a.status).toBe(STATUS_MAP.INACTIVE);
     expect(store.streams.b.status).toBe(STATUS_MAP.INACTIVE);
+  });
+});
+
+describe("StreamStatusStore status freshness", () => {
+  it("stamps lastStatusRefreshAt after a successful full pass", async () => {
+    const streams = {live: {slug: "live", objectId: "iq__l", libraryId: "l"}};
+    const {store} = makeStore({streams, meta: {iq__l: streamMeta({token: "t"})}});
+
+    await store.LoadAllStreamsStatus();
+
+    expect(store.lastStatusRefreshAt).not.toBeNull();
+    expect(store.isStatusStale).toBe(false);
+  });
+
+  it("doesn't stamp a page-scoped pass", async () => {
+    const streams = {live: {slug: "live", objectId: "iq__l", libraryId: "l"}};
+    const {store} = makeStore({streams, meta: {iq__l: streamMeta({token: "t"})}});
+
+    await store.LoadAllStreamsStatus(true, ["live"]);
+
+    expect(store.lastStatusRefreshAt).toBeNull();
+  });
+
+  it("doesn't stamp when most status checks fail", async () => {
+    const streams = {
+      a: {slug: "a", objectId: "iq__a", libraryId: "l"},
+      b: {slug: "b", objectId: "iq__b", libraryId: "l"}
+    };
+    const {store, mockClient} = makeStore({streams, meta: {iq__a: streamMeta({token: "t"}), iq__b: streamMeta({token: "t"})}});
+    mockClient.StreamStatus.mockRejectedValue(new Error("offline"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await store.LoadAllStreamsStatus();
+
+    expect(store.lastStatusRefreshAt).toBeNull();
+  });
+
+  it("goes stale past the threshold, and immediately when offline", () => {
+    const {store} = makeStore();
+    store._MarkStatusRefreshed();
+    expect(store.isStatusStale).toBe(false);
+
+    store.SetNow(store.lastStatusRefreshAt + STATUS_STALE_MS + 1);
+    expect(store.isStatusStale).toBe(true);
+
+    store._MarkStatusRefreshed();
+    store.SetOffline(true);
+    expect(store.isStatusStale).toBe(true);
+  });
+
+  it("goes stale if the first refresh never succeeds", () => {
+    const {store} = makeStore();
+    store.SetNow(store._statusTrackingStartedAt + STATUS_STALE_MS + 1);
+
+    expect(store.isStatusStale).toBe(true);
+  });
+
+  it("re-reads already-classified content-group streams once the recheck interval passes", async () => {
+    const streams = {idle: {slug: "idle", objectId: "iq__i", libraryId: "l"}};
+    const {store, mockClient} = makeStore({streams, meta: {iq__i: streamMeta({token: ""})}});
+    await store.LoadAllStreamsStatus();
+    expect(mockClient.ContentObjectMetadata).not.toHaveBeenCalled();
+
+    // Started from another browser since the list loaded.
+    mockClient.ContentObjectMetadata.mockResolvedValue(streamMeta({token: "t"}));
+    store._lastFullClassifyAt = 0;
+    await store.LoadAllStreamsStatus();
+
+    expect(mockClient.ContentObjectMetadata).toHaveBeenCalledTimes(1);
+    expect(store.activeStreamSlugs.has("idle")).toBe(true);
+    expect(store.streams.idle.status).toBe("running");
+  });
+});
+
+describe("StreamStatusStore.StartStream guards", () => {
+  const liveStore = (statusResponse: Record<string, unknown>) => {
+    const streams = {a: {slug: "a", objectId: "iq__a", libraryId: "l"}};
+    const {store, mockClient} = makeStore({streams, meta: {iq__a: streamMeta({token: "tqw__old"})}});
+    mockClient.StreamStatus.mockResolvedValue(statusResponse);
+    return {store, mockClient};
+  };
+
+  it("reads fresh metadata instead of the cached tenant-query state", async () => {
+    const streams = {a: {slug: "a", objectId: "iq__a", libraryId: "l"}};
+    const {store, mockClient} = makeStore({streams, meta: {iq__a: streamMeta({token: ""})}});
+    // Cached query state says inactive; the fabric now has a running session.
+    mockClient.ContentObjectMetadata.mockResolvedValue(streamMeta({token: "tqw__live"}));
+    mockClient.StreamStatus.mockResolvedValue({state: "running", edgeWriteToken: "tqw__live"});
+
+    await expect(store.StartStream({slug: "a"})).rejects.toThrow(/already running/);
+
+    expect(mockClient.ContentObjectMetadata).toHaveBeenCalled();
+    expect(mockClient.StreamStartRecording).not.toHaveBeenCalled();
+    expect(store.streams.a.status).toBe("running");
+  });
+
+  it("reuses an existing edge write token rather than creating a new one", async () => {
+    const {store, mockClient} = liveStore({state: "stopped", edgeWriteToken: "tqw__old"});
+
+    await store.StartStream({slug: "a"});
+
+    expect(mockClient.StreamStartRecording).not.toHaveBeenCalled();
+    expect(mockClient.StreamStartOrStopOrReset).toHaveBeenCalledWith({name: "iq__a", op: "start"});
+  });
+
+  it("refuses to start when the status can't be verified", async () => {
+    const {store, mockClient} = liveStore({});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(store.StartStream({slug: "a"})).rejects.toThrow(/Unable to verify/);
+    expect(mockClient.StreamStartRecording).not.toHaveBeenCalled();
+    expect(mockClient.StreamStartOrStopOrReset).not.toHaveBeenCalled();
+  });
+
+  it("refuses to start when the ingest node is unreachable", async () => {
+    const {store, mockClient} = liveStore({state: "unreachable", edgeWriteToken: "tqw__old"});
+
+    await expect(store.StartStream({slug: "a"})).rejects.toThrow(/unreachable/);
+    expect(mockClient.StreamStartOrStopOrReset).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a StreamStartRecording error instead of continuing", async () => {
+    const streams = {a: {slug: "a", objectId: "iq__a", libraryId: "l"}};
+    const {store, mockClient} = makeStore({streams, meta: {iq__a: streamMeta({token: ""})}});
+    mockClient.StreamStartRecording.mockResolvedValue({error: "stream still active - must terminate first"});
+
+    await expect(store.StartStream({slug: "a"})).rejects.toThrow(/still active/);
+    expect(mockClient.StreamStartOrStopOrReset).not.toHaveBeenCalled();
   });
 });

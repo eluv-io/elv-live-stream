@@ -9,13 +9,20 @@ vi.mock("@/stores", () => ({}));
 
 import StreamModalStore from "./StreamModalStore";
 
-const makeStore = ({dependentIds = ["iq__dep1", "iq__dep2"], statuses = {} as Record<string, string>} = {}) => {
+const makeStore = ({
+  dependentIds = ["iq__dep1", "iq__dep2"],
+  statuses = {} as Record<string, string>,
+  isStatusStale = false,
+  checkStatusResponse = {state: "running"} as unknown
+} = {}) => {
   const streamStatusStore = {
     client: {
       ContentObjectLibraryId: vi.fn().mockResolvedValue("ilib1"),
       ContentObjectMetadata: vi.fn().mockResolvedValue(dependentIds)
     },
     StartStream: vi.fn().mockResolvedValue(undefined),
+    CheckStatus: vi.fn().mockResolvedValue(checkStatusResponse),
+    isStatusStale,
     FetchStreamStatuses: vi.fn().mockImplementation((ids: string[]) =>
       Promise.resolve(Object.fromEntries(ids.map(id => [id, {status: statuses[id] ?? "inactive"}])))
     )
@@ -100,5 +107,55 @@ describe("StreamModalStore dependent streams", () => {
 
     await expect(store.modalData.ConfirmCallback()).rejects.toThrow("parent failed");
     expect(streamStatusStore.StartStream).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("StreamModalStore stale status gate", () => {
+  it("blocks live ops when status is stale, before any dependent starts", async () => {
+    const {store, streamStatusStore} = makeStore({isStatusStale: true});
+    await openStartModal(store);
+
+    expect(store.staleStatusBlocked).toBe(true);
+    await expect(store.modalData.ConfirmCallback()).rejects.toThrow(/out of date/);
+    expect(streamStatusStore.StartStream).not.toHaveBeenCalled();
+  });
+
+  it("blocks batch live ops when status is stale", async () => {
+    const {store, streamStatusStore} = makeStore({isStatusStale: true});
+    store.SetBatchModal({records: [{objectId: "iq__a", slug: "a", status: "inactive"}], op: "START"});
+
+    await expect(store.modalData.ConfirmCallback()).rejects.toThrow(/out of date/);
+    expect(streamStatusStore.StartStream).not.toHaveBeenCalled();
+  });
+
+  it("doesn't block non-live ops like delete", () => {
+    const {store} = makeStore({isStatusStale: true});
+    store.SetBatchModal({records: [{objectId: "iq__a", slug: "a", status: "inactive"}], op: "DELETE"});
+
+    expect(store.staleStatusBlocked).toBe(false);
+  });
+});
+
+describe("StreamModalStore.VerifyStillReady", () => {
+  const withStatus = (response: unknown) => makeStore({checkStatusResponse: response});
+
+  it("checks fresh status and passes when the stream is still ready", async () => {
+    const {store, streamStatusStore} = withStatus({state: "running"});
+
+    await store.VerifyStillReady({objectId: "iq__a", slug: "a", op: "STOP"});
+
+    expect(streamStatusStore.CheckStatus).toHaveBeenCalledWith(expect.objectContaining({objectId: "iq__a", update: true, fresh: true}));
+  });
+
+  it("throws when the status changed since the user saw it", async () => {
+    const {store} = withStatus({state: "stopped"});
+
+    await expect(store.VerifyStillReady({objectId: "iq__a", slug: "a", op: "STOP"})).rejects.toThrow(/changed to "stopped"/);
+  });
+
+  it("throws when the status can't be verified", async () => {
+    const {store} = withStatus({});
+
+    await expect(store.VerifyStillReady({objectId: "iq__a", slug: "a", op: "DEACTIVATE"})).rejects.toThrow(/Unable to verify/);
   });
 });

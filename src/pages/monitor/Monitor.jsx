@@ -27,6 +27,7 @@ import {notifications} from "@mantine/notifications";
 import {useNavigate} from "react-router-dom";
 import {TsPackagingOnly} from "@/utils/stream/streamActions.jsx";
 import styles from "./Monitor.module.css";
+import StatusFreshness from "@/components/status-freshness/StatusFreshness.jsx";
 
 const COLS = 4;
 
@@ -299,6 +300,7 @@ const Monitor = observer(() => {
         )}
         onClearAll={() => setTagFilter([])}
       />
+      <StatusFreshness mb={8} />
       {
         !streams ?
           <Box maw={200}>
