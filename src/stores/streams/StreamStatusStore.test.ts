@@ -166,6 +166,72 @@ describe("StreamStatusStore.LoadAllStreamsStatus", () => {
   });
 });
 
+describe("StreamStatusStore.LoadAllStreamsStatus - overlapping passes", () => {
+  const Setup = () => {
+    const streams = {live: {slug: "live", objectId: "iq__l", libraryId: "l"}};
+    const {store, mockClient} = makeStore({streams, meta: {iq__l: streamMeta({token: "t"})}, statusState: "running"});
+    const releases: Array<() => void> = [];
+    mockClient.StreamStatus.mockImplementation(() => new Promise(res => { releases.push(() => res({state: "running"})); }));
+    const Flush = () => new Promise(res => setTimeout(res, 0));
+    return {store, mockClient, releases, Flush};
+  };
+
+  it("a forced pass waits for the in-flight one, and loading stays on until both finish", async () => {
+    const {store, mockClient, releases, Flush} = Setup();
+
+    const first = store.LoadAllStreamsStatus();
+    await Flush();
+    const forced = store.LoadAllStreamsStatus(true);
+    await Flush();
+    expect(mockClient.StreamStatus).toHaveBeenCalledTimes(1);
+
+    releases[0]();
+    await first;
+    expect(store.loadingStatus).toBe(true);
+    expect(store.lastStatusRefreshAt).not.toBeNull();
+
+    await Flush();
+    expect(mockClient.StreamStatus).toHaveBeenCalledTimes(2);
+    releases[1]();
+    await forced;
+    expect(store.loadingStatus).toBe(false);
+  });
+
+  it("an unforced call joins the in-flight pass; forced calls share one follow-up", async () => {
+    const {store, mockClient, releases, Flush} = Setup();
+
+    const first = store.LoadAllStreamsStatus();
+    expect(store.LoadAllStreamsStatus()).toBe(first);
+    const forcedA = store.LoadAllStreamsStatus(true);
+    const forcedB = store.LoadAllStreamsStatus(true);
+    expect(forcedB).toBe(forcedA);
+
+    await Flush();
+    releases[0]();
+    await first;
+    await Flush();
+    releases[1]();
+    await forcedA;
+
+    expect(mockClient.StreamStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("a page-scoped pass doesn't clear loading while a full pass runs", async () => {
+    const {store, releases, Flush} = Setup();
+
+    const full = store.LoadAllStreamsStatus();
+    const scoped = store.LoadAllStreamsStatus(true, ["live"]);
+    await Flush();
+    releases[1]();
+    await scoped;
+    expect(store.loadingStatus).toBe(true);
+
+    releases[0]();
+    await full;
+    expect(store.loadingStatus).toBe(false);
+  });
+});
+
 describe("StreamStatusStore.CheckStatus", () => {
   it("doesn't recreate a stream dropped by a list replace while its status was in flight", async () => {
     const streams = {

@@ -36,7 +36,12 @@ class StreamStatusStore {
   activeStreamSlugs = new Set<string>();
   streamFrameUrls: Record<string, StreamFrameUrl> = {};
   showMonitorPreviews = false;
-  loadingStatus = false;
+  // Count, not a flag: a page-scoped pass can overlap the full one.
+  _statusPasses = 0;
+  _fullPass: Promise<void> | null = null;
+  _fullPassEpoch = 0;
+  _queuedFullPass: Promise<void> | null = null;
+  _recheckRequested = false;
   // Bumped whenever `streams` is replaced; an in-flight status/classify pass checks this and stops early.
   _streamListEpoch = 0;
   // Local reads from the latest classify pass, so the follow-up poll skips a second metadata read.
@@ -58,8 +63,16 @@ class StreamStatusStore {
       _streamListEpoch: false,
       _localStates: false,
       _statusTrackingStartedAt: false,
-      _lastFullClassifyAt: false
+      _lastFullClassifyAt: false,
+      _fullPass: false,
+      _fullPassEpoch: false,
+      _queuedFullPass: false,
+      _recheckRequested: false
     }, {autoBind: true});
+  }
+
+  get loadingStatus(): boolean {
+    return this._statusPasses > 0;
   }
 
   get statusAgeMs(): number {
@@ -85,7 +98,7 @@ class StreamStatusStore {
 
   /** Full pass that also re-reads every stream's metadata. */
   *RefreshStatus(): Generator<any, void> {
-    this._lastFullClassifyAt = 0;
+    this._recheckRequested = true;
     yield this.LoadAllStreamsStatus(true);
   }
 
@@ -298,20 +311,44 @@ class StreamStatusStore {
   /**
    * Classify streams from local metadata, then poll full status for the active
    * ones only. `slugs` limits the refresh (e.g. a newly-loaded page).
+   * Full passes never overlap; `reload` or a replaced list queues one shared follow-up.
    */
-  *LoadAllStreamsStatus(reload=false, slugs: string[] | null = null): Generator<any, void> {
-    if(this.loadingStatus && !reload) { return; }
+  LoadAllStreamsStatus(reload=false, slugs: string[] | null = null): Promise<void> {
+    if(slugs !== null) { return this._RunStatusPass(slugs) as unknown as Promise<void>; }
+    if(!this._fullPass) { return this._StartFullPass(); }
+    if(!reload && this._fullPassEpoch === this._streamListEpoch) { return this._fullPass; }
 
+    this._queuedFullPass ??= this._fullPass.then(() => {
+      this._queuedFullPass = null;
+      // A pass started since the queue was made is fresh enough.
+      return this._fullPass ?? this._StartFullPass();
+    });
+    return this._queuedFullPass;
+  }
+
+  _StartFullPass(): Promise<void> {
+    this._fullPassEpoch = this._streamListEpoch;
+    const pass: Promise<void> = (this._RunStatusPass(null) as unknown as Promise<void>).finally(() => {
+      if(this._fullPass === pass) { this._fullPass = null; }
+    });
+    this._fullPass = pass;
+    return pass;
+  }
+
+  *_RunStatusPass(slugs: string[] | null): Generator<any, void> {
     // Snapshot the list generation - bail if `streams` is replaced mid-run.
     const listEpoch = this._streamListEpoch;
     const fullPass = slugs === null;
     const stats: StatusPassStats = {attempted: 0, failed: 0};
 
+    const recheckRequested = fullPass && this._recheckRequested;
+    if(fullPass) { this._recheckRequested = false; }
+
     try {
-      this.loadingStatus = true;
+      this._statusPasses++;
 
       const targetSlugs = slugs ?? Object.keys(this.streams || {});
-      const recheckAll = fullPass && Date.now() - this._lastFullClassifyAt >= RECHECK_ALL_MS;
+      const recheckAll = fullPass && (recheckRequested || Date.now() - this._lastFullClassifyAt >= RECHECK_ALL_MS);
 
       // Cheap pass: resolve inactive states locally, narrow the poll to active streams.
       const activeSlugs: string[] = yield this._ClassifyStreams({slugs: targetSlugs, listEpoch, recheckAll, stats});
@@ -351,7 +388,7 @@ class StreamStatusStore {
       // eslint-disable-next-line no-console
       console.error(error);
     } finally {
-      this.loadingStatus = false;
+      this._statusPasses--;
     }
   }
 

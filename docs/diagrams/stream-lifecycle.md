@@ -98,6 +98,8 @@ flowchart TD
 
 On the content-group path, already-classified streams normally skip the metadata read; every `RECHECK_ALL_MS` (5 min) a full pass re-reads them all, so a stream started or stopped elsewhere is picked up without a reload. Manual "Refresh status" (`RefreshStatus`) forces that re-read.
 
+**Overlapping calls.** Full passes are single-flight (`_fullPass`). A plain call made mid-pass awaits the in-flight pass. A forced call (`reload`: `RefreshStatus`, details-page Refresh), or any call after the list was replaced, awaits it and then runs one follow-up pass shared by every such caller (`_queuedFullPass`). Page-scoped passes (`slugs`) run alongside. `loadingStatus` is a count of running passes, so the spinner stays on until the last one ends.
+
 **Status freshness.** A full pass (no `slugs`, list not replaced mid-pass) where at most half the fabric checks failed sets `lastStatusRefreshAt` (in memory). Cached query-state reads don't count as checks. `isStatusStale` = offline, or older than `STATUS_STALE_MS` (3 min) — measured from app start if no refresh has succeeded yet. `DataWrapper` ticks `now` every 15s, tracks `online`/`offline`, polls immediately when the tab becomes visible or comes back online, and catches up on entering a status page after Outputs/Settings. UI: `StatusFreshness` ("Status updated N min ago") on Streams, Monitor and stream details, and the confirm modal's `blockedMessage` disables confirm with a Refresh button.
 
 `CheckStatus` stores `errors` / `warnings` / `quality` from the live-status response on each stream. `errors` and `warnings` are the LRO's `custom.errors` / `custom.warnings` — timestamped strings the fabric accumulates — and drive the Error Log UI (see the Error logs bullet in `CLAUDE.md`).
@@ -110,10 +112,10 @@ sequenceDiagram
 
     loop every 60s (chained via setTimeout, not setInterval)
         DataWrapper->>StreamStatusStore: LoadAllStreamsStatus()
-        alt already loadingStatus
-            StreamStatusStore-->>DataWrapper: skip (no overlap)
+        alt full pass in flight
+            StreamStatusStore-->>DataWrapper: await it (forced: then one shared follow-up pass)
         else
-            StreamStatusStore->>StreamStatusStore: loadingStatus = true
+            StreamStatusStore->>StreamStatusStore: _statusPasses++ (loadingStatus)
             StreamStatusStore->>FrameClient: _ClassifyStreams: read local metadata per stream<br/>(LimitedMap, concurrency 15)
             FrameClient-->>StreamStatusStore: live_recording_config/url, live_recording/*/config,<br/>live_recording/status/edge_write_token
             StreamStatusStore->>StreamStatusStore: no token -> SetStream(status = unconfigured / uninitialized / inactive)<br/>token -> activeStreamSlugs.add(slug)
@@ -121,7 +123,7 @@ sequenceDiagram
             FrameClient-->>StreamStatusStore: {state, errors, warnings, quality, embedUrl}
             StreamStatusStore->>StreamStatusStore: SetStream per active slug
             StreamStatusStore->>StreamStatusStore: full pass and most checks ok -> lastStatusRefreshAt = now
-            StreamStatusStore->>StreamStatusStore: loadingStatus = false
+            StreamStatusStore->>StreamStatusStore: _statusPasses-- (loadingStatus)
         end
         DataWrapper->>DataWrapper: outputStore.LoadAllOutputsState() (see output-lifecycle.md)
     end
